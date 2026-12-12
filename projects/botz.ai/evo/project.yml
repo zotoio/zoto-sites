@@ -1,0 +1,4 @@
+enabled: true
+type: static
+title: evo.botz.ai
+spa_fallback: false

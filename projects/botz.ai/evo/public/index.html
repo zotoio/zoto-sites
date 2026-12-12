@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Evo Forge — AI code evolution | botz.ai</title>
+  <meta name="description" content="Watch Evo Forge generate, test and select improvements to a JSON parser. Explore three recorded generations and the proposed roadmap to v1.0.">
+  <link rel="canonical" href="https://evo.botz.ai/">
+  <link rel="icon" href="/forge.svg">
+  <script type="module" crossorigin src="/assets/index-olUD44aq.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-D0fCCROJ.css">
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4Q6 2 8 3l13 8q1.5 1 0 2L8 21q-2 1-2-1Z"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="repeat" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M5 16a2 2 0 0 1-2-2V5q0-2 2-2h9q2 0 2 2"/></symbol>
+    <symbol id="activity" viewBox="0 0 24 24"><path d="M1 12h6l3-9 5 18 3-9h5"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="crown" viewBox="0 0 24 24"><path d="m2 6 5 4 5-7 5 7 5-4-3 11H5zm4 15h12"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#overview"><img src="/forge.svg" width="36" height="36" alt="">Evo Forge</a>
+      <nav aria-label="Main" id="navigation">
+        <a href="#overview" aria-current="location">Overview</a>
+        <a href="#experiment">Demo</a>
+        <a href="#how">How it works</a>
+        <a href="#roadmap">Roadmap</a>
+      </nav>
+      <div class="actions">
+        <a class="botz" href="https://botz.ai/">botz.ai <svg class="external"><use href="#arrow"/></svg></a>
+        <button class="button dark" data-start>Get started <svg><use href="#arrow"/></svg></button>
+        <button id="menu" class="icon" aria-label="Navigation" aria-expanded="false" aria-controls="navigation">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section id="overview" class="wrap hero">
+      <div class="intro">
+        <div class="kicker"><span>v0.1.0</span> AI code evolution engine</div>
+        <h1>Code that<br><em>evolves.</em></h1>
+        <p>Evo Forge uses AI agents to generate, test, and select better versions of your code, one generation at a time.</p>
+        <div class="buttons">
+          <button class="button primary" id="watch"><svg><use href="#play"/></svg> Watch demo</button>
+          <a class="button" href="#how"><svg><use href="#book"/></svg> How it works</a>
+        </div>
+      </div>
+      <div class="art" aria-hidden="true">
+        <canvas width="1520" height="1100"></canvas>
+        <svg viewBox="0 0 760 550" class="annotations">
+          <path d="M122 172h12m-6-6v12m459 223h12m-6-6v12M410 61h12m-6-6v12"/>
+          <g transform="translate(273 405)">
+            <path d="M0 0v45l30 30h64"/><circle r="6"/><text x="33" y="64">GEN 01</text>
+          </g>
+          <g transform="translate(311 247)">
+            <path d="M0 0v-53l-30-30h-62"/><circle r="6"/><text x="-92" y="-95">GEN 02</text>
+          </g>
+          <g transform="translate(555 247)">
+            <path d="M0 0h50l30 30h63"/><circle r="6"/><text x="84" y="20">GEN 03</text>
+          </g>
+        </svg>
+      </div>
+    </section>
+
+    <section id="experiment" class="wrap" aria-labelledby="demo-title">
+      <div class="board">
+        <div class="toolbar">
+          <h2 id="demo-title"><svg><use href="#activity"/></svg> Evolution replay</h2>
+          <span class="subject">JSON parser</span>
+          <span id="status">Completed</span>
+          <div class="controls">
+            <button id="replay" class="button"><svg><use href="#repeat"/></svg><span>Replay</span></button>
+            <button class="icon" id="expand-view" aria-label="Expand replay"><svg><use href="#expand"/></svg></button>
+          </div>
+        </div>
+        <div class="results">
+          <div class="plot">
+            <span class="label">Champion fitness</span>
+            <div class="score"><strong id="fitness"></strong><span id="gain"></span></div>
+            <div id="chart"></div>
+          </div>
+          <div class="generation">
+            <div class="row">
+              <h3 id="round" aria-live="polite"></h3>
+              <button class="icon" id="previous" aria-label="Previous generation"><svg class="back"><use href="#next"/></svg></button>
+              <button class="icon" id="next-gen" aria-label="Next generation"><svg><use href="#next"/></svg></button>
+            </div>
+            <div id="candidates"></div>
+            <p id="change"></p>
+          </div>
+        </div>
+        <div class="summary">
+          <span><svg><use href="#check"/></svg> <b>329/329</b> tests passed</span>
+          <span><b id="speed"></b> of native speed</span>
+          <span><b id="size"></b> gzipped</span>
+          <button class="link" id="details">Scoring details <svg><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+    </section>
+    <dialog id="expanded" aria-labelledby="demo-title"></dialog>
+
+    <section class="wrap section" id="how">
+      <h2>How it works</h2>
+      <div class="steps">
+        <article>
+          <svg viewBox="0 0 60 40"><path d="M7 20h10C30 20 24 6 37 6h12M17 20h32M17 20C30 20 24 34 37 34h12"/><circle cx="7" cy="20" r="4"/><circle cx="50" cy="6" r="4"/><circle cx="50" cy="20" r="4"/><circle cx="50" cy="34" r="4"/></svg>
+          <h3>Generate candidates</h3>
+          <p>Agents start from the same code. Each tries a different strategy, like scanning numbers without regular expressions.</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 60 40"><path d="M6 34h48M12 27v-9m10 9V8m10 19V15"/><circle cx="46" cy="13" r="10"/><path d="m41 13 4 4 6-7"/></svg>
+          <h3>Test and score</h3>
+          <p>Your tests decide which versions qualify. Benchmarks rank the survivors, with an optional AI judge for criteria like readability.</p>
+        </article>
+        <article>
+          <svg viewBox="0 0 60 40"><path d="M12 12a18 18 0 0 1 34-1h-9m9 0V2M46 28a18 18 0 0 1-34 1h9m-9 0v9"/><path d="m22 21 5 5 10-12"/></svg>
+          <h3>Promote and repeat</h3>
+          <p>A candidate becomes the new champion only if it beats your threshold. The next generation builds on that result.</p>
+        </article>
+      </div>
+    </section>
+    <section class="wrap section roadmap" id="roadmap">
+      <div>
+        <h2>Roadmap</h2>
+        <p>Proposed milestones from the current v0.1.0 engine to a production release.</p>
+      </div>
+      <div class="milestones">
+        <details open><summary><span>v0.2</span> Reliable execution</summary><p>Isolate generated code, validate configurations, checkpoint progress and track resource limits across a run.</p></details>
+        <details><summary><span>v0.3</span> Verified evaluation</summary><p>Combine mandatory tests with weighted objectives. Confirm improvements with repeated measurements and independent holdout data.</p></details>
+        <details><summary><span>v0.4</span> Guided setup</summary><p>Generate an experiment from existing tests, validate the setup with a CLI doctor command and run working templates in other repositories.</p></details>
+        <details><summary><span>v0.5</span> Live dashboard</summary><p>Follow active candidates, costs and strategy performance locally. Explore how each version descends from earlier winners.</p></details>
+        <details><summary><span>v0.6</span> Review and adoption</summary><p>Review evidence and diffs before applying changes. Export a patch, reject it or roll back.</p></details>
+        <details><summary><span>v0.7</span> Adaptive search</summary><p>Keep multiple promising candidates, skip duplicates and adapt model selection as the search progresses.</p></details>
+        <details><summary><span>v0.8</span> Zoto integrations</summary><p>Use shared specifications and evaluations to improve prompts, skills and agent workflows.</p></details>
+        <details><summary><span>v0.9</span> Public beta</summary><p>Test the experiment lifecycle across platforms and document installation, customization and troubleshooting.</p></details>
+        <details><summary><span>v1.0</span> Production release</summary><p>Ship the engine, CLI and plugin together with stable APIs, reproducible experiments and traceable results.</p></details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#overview"><img src="/forge.svg" width="30" height="30" alt="">Evo Forge</a>
+    <a href="https://botz.ai/">botz.ai <svg class="external"><use href="#arrow"/></svg></a>
+  </footer>
+
+  <dialog id="scoring" aria-labelledby="scoring-title">
+    <button class="icon dismiss" aria-label="Close"><svg><use href="#close"/></svg></button>
+    <h2 id="scoring-title">Scoring details</h2>
+    <p>This replay shows three recorded generations of a handwritten JavaScript JSON parser. It runs in your browser without calling an AI service.</p>
+    <h3>Correctness comes first</h3>
+    <p>Each champion matched <code>JSON.parse</code> on 329 checks. Eligible implementations were timed against the native parser on 400 generated documents.</p>
+    <h3>Fitness rewards speed and small size</h3>
+    <pre>1000 × (native time / candidate time)
+  − gzipped bytes / 20</pre>
+    <p>The percentage compares fitness to the original 400.95 baseline, not a speedup. A later run used a different score with an AI judge, so it isn't plotted here.</p>
+  </dialog>
+  <dialog id="start" aria-labelledby="start-title">
+    <button class="icon dismiss" aria-label="Close"><svg><use href="#close"/></svg></button>
+    <h2 id="start-title">Get started</h2>
+    <p>Try the recorded JSON parser demo without an account, an API key or any installation.</p>
+    <button class="button primary" id="try"><svg><use href="#play"/></svg> Watch demo</button>
+    <h3>Run locally with repository access</h3>
+    <p>From an Evo Forge checkout, use Node.js 22.13+ and pnpm 10. Score the bundled parser with a simulated AI judge at no cost.</p>
+    <pre id="commands">pnpm install
+EVO_FORGE_JEV_SIMULATE=1 pnpm run score</pre>
+    <button class="button" id="copy-commands"><svg><use href="#copy"/></svg><span aria-live="polite">Copy commands</span></button>
+    <p>For a live run, use <code>/z-evo-forge</code> with the Cursor plugin installed. Live agents require authentication, can incur charges and may edit the suite.</p>
+  </dialog>
+</body>
+</html>

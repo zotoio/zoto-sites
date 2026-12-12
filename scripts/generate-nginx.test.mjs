@@ -28,6 +28,20 @@ test('botz.ai story images are cached for a year (200 only) and dot-paths under 
   for (const p of ['/cache/images/2026-10-19-08-ab.png', '/cache/images/2026-10-19-08-ab-768w.webp', '/cache/2026-10-19-08.json']) assert.doesNotMatch(p, deny, p);
 });
 
+test('evo.botz.ai serves the self-contained Evo Forge bundle', () => {
+  const conf = fs.readFileSync(path.join(ROOT, 'nginx-conf/botz.ai-sub-evo.conf'), 'utf8');
+  assert.match(conf, /server_name\s+evo\.botz\.ai;/);
+  assert.match(conf, /root\s+\/usr\/share\/nginx\/html\/projects\/botz\.ai\/evo\/public;/);
+  assert.doesNotMatch(conf, /proxy_pass/);
+  const dir = path.join(ROOT, 'projects/botz.ai/evo/public');
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  assert.match(html, /<title>Evo Forge/);
+  assert.match(html, /<script type="module"/);
+  for (const [, asset] of html.matchAll(/(?:href|src)="(\/[^"]+)"/g)) {
+    assert.ok(fs.statSync(path.join(dir, asset)).isFile(), asset);
+  }
+});
+
 test('botz.ai subdomain proxy resolves upstream lazily and swarm is never cached', () => {
   const conf = fs.readFileSync(path.join(ROOT, 'nginx-conf/botz.ai-sub-swarm.conf'), 'utf8');
   assert.match(conf, /resolver 127\.0\.0\.11/);

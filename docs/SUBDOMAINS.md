@@ -85,6 +85,11 @@ A catch-all vhost `*.botz.ai` returns a friendly 404 page (`www/botz.ai/subdomai
 
 ## Example in the repo
 
+`projects/botz.ai/evo/` serves **evo.botz.ai** as a static project. Its `public/`
+directory is the generated Evo Forge product site. Refresh it with the contents
+of `site/dist/` from `pnpm build:site` in the Evo Forge checkout rather than
+editing bundled files here. No backend, credentials or extra DNS record are needed.
+
 `projects/botz.ai/hello/` is a **disabled** static example. Enable it with `enabled: true` in `project.yml`, regenerate nginx, and deploy to serve `hello.botz.ai`.
 
 ## Related docs

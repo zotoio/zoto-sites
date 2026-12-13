@@ -34,11 +34,18 @@ test('evo.botz.ai serves the self-contained Evo Forge bundle', () => {
   assert.match(conf, /root\s+\/usr\/share\/nginx\/html\/projects\/botz\.ai\/evo\/public;/);
   assert.doesNotMatch(conf, /proxy_pass/);
   const dir = path.join(ROOT, 'projects/botz.ai/evo/public');
-  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
-  assert.match(html, /<title>Evo Forge/);
-  assert.match(html, /<script type="module"/);
-  for (const [, asset] of html.matchAll(/(?:href|src)="(\/[^"]+)"/g)) {
-    assert.ok(fs.statSync(path.join(dir, asset)).isFile(), asset);
+  const home = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  const dashboard = fs.readFileSync(path.join(dir, 'dashboard/index.html'), 'utf8');
+  assert.match(home, /<title>Evo Forge/);
+  assert.match(home, /href="\/dashboard\/"/);
+  assert.match(dashboard, /<title>Experiment dashboard · Evo Forge/);
+  assert.equal(dashboard.match(/role="tab"/g)?.length, 6);
+  for (const html of [home, dashboard]) {
+    assert.match(html, /<script type="module"/);
+    for (const [, asset] of html.matchAll(/(?:href|src)="(\/[^"]*)"/g)) {
+      const file = asset.endsWith('/') ? `${asset}index.html` : asset;
+      assert.ok(fs.statSync(path.join(dir, file)).isFile(), file);
+    }
   }
 });
 

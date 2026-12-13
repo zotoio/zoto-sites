@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Experiment dashboard · Evo Forge</title>
+  <link rel="icon" href="/forge.svg">
+  <script type="module" crossorigin src="/assets/index-Cg_PtZVg.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/experiment-GtAIZDdF.js">
+  <link rel="stylesheet" crossorigin href="/assets/index-CAFt36KC.css">
+</head>
+<body>
+  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+    <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="tree" viewBox="0 0 24 24"><circle cx="6" cy="5" r="3"/><circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M6 8v8M18 8c0 8-12 2-12 8"/></symbol>
+    <symbol id="bars" viewBox="0 0 24 24"><path d="M4 20V9m8 11V3m8 17v-6" stroke-width="3"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="swap" viewBox="0 0 24 24"><path d="M4 7h17m-4-4 4 4-4 4M20 17H3m4-4-4 4 4 4"/></symbol>
+    <symbol id="crown" viewBox="0 0 24 24"><path d="m2 6 5 4 5-7 5 7 5-4-3 11H5zm4 15h12"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M1 12h6l3-9 5 18 3-9h5"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="growth" viewBox="0 0 24 24"><path d="m2 18 7-7 4 4 9-10m-7 0h7v7"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="coins" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M15 8h-4a2 2 0 0 0 0 4h2a2 2 0 0 1 0 4H9m3-10v2m0 8v2"/></symbol>
+    <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="/"><img src="/forge.svg" width="32" height="32" alt="">Evo Forge</a>
+      <span class="crumb">Dashboard</span>
+      <span class="mode"><svg aria-hidden="true"><use href="#monitor"/></svg><span id="mode"></span></span>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>Enable JavaScript to explore this experiment.</noscript>
+    <div id="connection" role="alert"></div>
+    <div id="run" hidden>
+      <div class="intro">
+        <div>
+          <div class="title"><h1></h1><span id="status" role="status"></span></div>
+          <p id="intent"></p>
+        </div>
+        <div class="actions">
+          <div id="controls" hidden>
+            <button id="toggle">Pause</button>
+            <button id="stop">Stop</button>
+            <button id="extend">Extend budget</button>
+          </div>
+          <button id="champion" class="primary"><svg aria-hidden="true"><use href="#crown"/></svg>View champion</button>
+        </div>
+      </div>
+      <div id="feedback" role="status"></div>
+      <div role="tablist" aria-label="Experiment views">
+        <button role="tab" id="overview" aria-controls="panel" aria-selected="true"><svg aria-hidden="true"><use href="#grid"/></svg>Overview</button>
+        <button role="tab" id="population" aria-controls="panel" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#stack"/></svg>Population</button>
+        <button role="tab" id="lineage" aria-controls="panel" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#tree"/></svg>Lineage</button>
+        <button role="tab" id="strategies" aria-controls="panel" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#bars"/></svg>Strategies</button>
+        <button role="tab" id="evaluation" aria-controls="panel" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#check"/></svg>Evaluation</button>
+        <button role="tab" id="diff" aria-controls="panel" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#swap"/></svg>Diff</button>
+      </div>
+      <section id="panel" role="tabpanel" aria-labelledby="overview" tabindex="0"></section>
+    </div>
+  </main>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="explanation"></p>
+      <label>Additional minutes <input type="number" min="1" value="5" required></label>
+      <div class="actions">
+        <button value="cancel" formnovalidate autofocus>Cancel</button>
+        <button class="primary" value="confirm"></button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

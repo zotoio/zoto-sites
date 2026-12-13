@@ -9,6 +9,8 @@
 # State (seeded demos/specs, sim board, sessions, usage ledger) persists in backends/studio/data,
 # the only writable path. Host dir must exist and be owned by the image's node user before `compose up`:
 #   sudo install -d -o 1000 -g 1000 -m 0750 backends/studio/data
+# Isolated test verifier (studio-verify, below): job hand-off dirs, separate from data, must exist too:
+#   sudo install -d -o 1000 -g 1000 -m 0750 backends/studio/verify backends/studio/verify/inbox backends/studio/verify/outbox
 services:
   studio:
     build:
@@ -50,6 +52,9 @@ services:
       GITHUB_SSO_ORG: botzai-studio
       GITHUB_SSO_TEAM: studio-users
       GITHUB_SSO_TEAM_ID: "20690959"
+      # Behavioral tests of generated projects run only in the studio-verify container below; Studio
+      # hands it sanitised copies through these job volumes and never executes generated code itself.
+      STUDIO_VERIFY_DIR: /verify
     # No `ports:` — reachable only as http://studio:4747 from nginx.
     expose:
       - "4747"
@@ -62,6 +67,9 @@ services:
         source: /etc/botz/secrets/studio
         target: /run/secrets/studio
         read_only: true
+      # Job hand-off to studio-verify (sanitised project copies in, small JSON verdicts out).
+      - ./backends/studio/verify/inbox:/verify/inbox
+      - ./backends/studio/verify/outbox:/verify/outbox
     mem_limit: 512m
     pids_limit: 256
     cpus: 1.0
@@ -70,3 +78,53 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # Isolated verification worker for generated projects' behavioral tests (grok-agent-studio
+  # docker/verify-worker.mjs, docs/build-isolation-design.md). Same image as studio, but:
+  # no network at all (loopback only), no env_file, no secrets mount, no /data, read-only root,
+  # every capability dropped, no-new-privileges, Docker's default seccomp, small tmpfs and tight
+  # memory/pids/CPU limits. It reads jobs (data only) from the inbox volume read-only and writes
+  # small JSON verdicts to the outbox volume. It refuses to start (exit 78) if it can see a
+  # non-loopback interface, a secret-looking env var, a secrets dir or Studio state.
+  # Never add a Docker socket, env_file, ports, networks, /data or /run/secrets here.
+  studio-verify:
+    image: zoto-sites-studio
+    container_name: studio-verify
+    restart: unless-stopped
+    entrypoint: ["node", "/app/docker/verify-worker.mjs"]
+    command: []
+    user: "1000:1000"
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=96m,uid=1000,gid=1000,mode=0700
+      # The image declares VOLUME /data; mount an empty tiny tmpfs there instead of an anonymous volume.
+      - /data:size=1m,uid=1000,gid=1000,mode=0700
+    environment:
+      NODE_ENV: production
+      STUDIO_VERIFY_INBOX: /verify/inbox
+      STUDIO_VERIFY_OUTBOX: /verify/outbox
+    volumes:
+      # Only the job hand-off dirs, never backends/studio/data or any secrets path.
+      - ./backends/studio/verify/inbox:/verify/inbox:ro
+      - ./backends/studio/verify/outbox:/verify/outbox
+    healthcheck:
+      test: ["CMD", "node", "-e", "const b=JSON.parse(require('fs').readFileSync('/verify/outbox/.worker.json','utf8'));process.exit(b.isolated===true&&Date.now()-b.at<15000?0:1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    stop_grace_period: 5s
+    mem_limit: 384m
+    memswap_limit: 384m
+    pids_limit: 64
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

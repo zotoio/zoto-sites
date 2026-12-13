@@ -31,6 +31,8 @@ LOCK=/var/lock/zoto-sites-deploy.lock
 LOG_DIR=/var/log/zoto-sites-deploy
 SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
 SERVICES=(botz nginx today discord studio)
+# Run from the studio image (no build of their own): the isolated test verifier.
+SIDECARS=(studio-verify)
 STUDIO_SRC="$ROOT/backends/grok-agent-studio"
 STUDIO_NEXT="$STUDIO_SRC.next"
 STUDIO_REPO="${STUDIO_REPO:-git@github.com:zotoio/grok-agent-studio.git}"
@@ -52,7 +54,7 @@ log "${PREV:0:12} -> ${SHA:0:12} ($STAMP)"
 
 [ -z "$(g status --porcelain --untracked-files=no)" ] || { echo "deploy: checkout has local edits to tracked files; refusing" >&2; g status --short --untracked-files=no >&2; exit 4; }
 
-mounts() { dc config --format json | python3 -c 'import sys,json;d=json.load(sys.stdin)["services"];print(json.dumps({s:d[s].get("volumes",[]) for s in sys.argv[1:]},sort_keys=True))' "${SERVICES[@]}"; }
+mounts() { dc config --format json | python3 -c 'import sys,json;d=json.load(sys.stdin)["services"];print(json.dumps({s:d.get(s,{}).get("volumes",[]) for s in sys.argv[1:]},sort_keys=True))' "${SERVICES[@]}" "${SIDECARS[@]}"; }
 MOUNTS_BEFORE="$(mounts)"
 
 g fetch --quiet origin main
@@ -134,7 +136,7 @@ rollback() {
   for s in "${SERVICES[@]}"; do
     $SUDO docker image inspect "zoto-sites-$s:rollback-$STAMP" >/dev/null 2>&1 && $SUDO docker tag "zoto-sites-$s:rollback-$STAMP" "zoto-sites-$s:latest"
   done
-  dc up -d --no-deps --no-build "${SERVICES[@]}"
+  dc up -d --no-deps --no-build "${SERVICES[@]}" "${SIDECARS[@]}"
   health || echo "deploy: WARNING health still failing after rollback" >&2
   exit 1
 }
@@ -144,13 +146,13 @@ refresh_studio || rollback
 # --- build (all services) then deploy ---------------------------------------------------
 log "building ${SERVICES[*]}"
 dc build "${SERVICES[@]}" || { echo "deploy: build failed; nothing was replaced" >&2; rollback; }
-for s in studio today discord botz nginx; do
+for s in studio "${SIDECARS[@]}" today discord botz nginx; do
   dc up -d --no-deps --no-build "$s" || rollback
 done
 # Health first: the nginx entrypoint copies TLS material on start, so config tests are only meaningful once it serves.
 health || rollback
 $SUDO docker exec nginx nginx -t >/dev/null 2>&1 || { echo "deploy: nginx -t failed after start" >&2; rollback; }
-[ "$($SUDO docker inspect -f '{{.State.Restarting}}' "${SERVICES[@]}" | sort -u)" = "false" ] || { echo "deploy: a container is restart-looping" >&2; rollback; }
+[ "$($SUDO docker inspect -f '{{.State.Restarting}}' "${SERVICES[@]}" "${SIDECARS[@]}" | sort -u)" = "false" ] || { echo "deploy: a container is restart-looping" >&2; rollback; }
 
 echo "$STAMP ${PREV} -> ${SHA} ok studio=$(studio_sha "$STUDIO_SRC")" | $SUDO tee -a "$LOG_DIR/receipts.log" >/dev/null
 log "deployed ${SHA:0:12} (studio $(studio_sha "$STUDIO_SRC" | cut -c1-12))"

@@ -7,8 +7,9 @@
   <meta name="description" content="Watch Evo Forge generate, test and select improvements to a JSON parser. Explore three recorded generations and the proposed roadmap to v1.0.">
   <link rel="canonical" href="https://evo.botz.ai/">
   <link rel="icon" href="/forge.svg">
-  <script type="module" crossorigin src="/assets/index-olUD44aq.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-D0fCCROJ.css">
+  <script type="module" crossorigin src="/assets/index-DJ-Q44vM.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/experiment-GtAIZDdF.js">
+  <link rel="stylesheet" crossorigin href="/assets/index-cwFFOgbc.css">
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -46,12 +47,12 @@
   <main>
     <section id="overview" class="wrap hero">
       <div class="intro">
-        <div class="kicker"><span>v0.1.0</span> AI code evolution engine</div>
+        <div class="kicker"><span>v0.5.0</span> AI code evolution engine</div>
         <h1>Code that<br><em>evolves.</em></h1>
         <p>Evo Forge uses AI agents to generate, test, and select better versions of your code, one generation at a time.</p>
         <div class="buttons">
           <button class="button primary" id="watch"><svg><use href="#play"/></svg> Watch demo</button>
-          <a class="button" href="#how"><svg><use href="#book"/></svg> How it works</a>
+          <a class="button" href="/dashboard/"><svg><use href="#activity"/></svg> Open dashboard</a>
         </div>
       </div>
       <div class="art" aria-hidden="true">
@@ -124,20 +125,20 @@
         <article>
           <svg viewBox="0 0 60 40"><path d="M12 12a18 18 0 0 1 34-1h-9m9 0V2M46 28a18 18 0 0 1-34 1h9m-9 0v9"/><path d="m22 21 5 5 10-12"/></svg>
           <h3>Promote and repeat</h3>
-          <p>A candidate becomes the new champion only if it beats your threshold. The next generation builds on that result.</p>
+          <p>Repeated comparisons must clear your threshold on validation and holdout data before a candidate becomes the new champion.</p>
         </article>
       </div>
     </section>
     <section class="wrap section roadmap" id="roadmap">
       <div>
         <h2>Roadmap</h2>
-        <p>Proposed milestones from the current v0.1.0 engine to a production release.</p>
+        <p>The local engine now includes milestones through v0.5. Later versions are proposals.</p>
       </div>
       <div class="milestones">
-        <details open><summary><span>v0.2</span> Reliable execution</summary><p>Isolate generated code, validate configurations, checkpoint progress and track resource limits across a run.</p></details>
+        <details><summary><span>v0.2</span> Reliable execution</summary><p>Run candidates in isolated Linux processes, checkpoint progress and track resource limits. Spending estimates guide admission, not guaranteed billing caps.</p></details>
         <details><summary><span>v0.3</span> Verified evaluation</summary><p>Combine mandatory tests with weighted objectives. Confirm improvements with repeated measurements and independent holdout data.</p></details>
-        <details><summary><span>v0.4</span> Guided setup</summary><p>Generate an experiment from existing tests, validate the setup with a CLI doctor command and run working templates in other repositories.</p></details>
-        <details><summary><span>v0.5</span> Live dashboard</summary><p>Follow active candidates, costs and strategy performance locally. Explore how each version descends from earlier winners.</p></details>
+        <details><summary><span>v0.4</span> Guided setup</summary><p>Discover tests and benchmarks, choose from seven templates or provide your own fixtures, then check the setup with the CLI doctor.</p></details>
+        <details open><summary><span>v0.5</span> Live dashboard</summary><p>Follow experiments on your own machine. Inspect strategies, compare code and trace each candidate back to its parent.</p><a class="link" href="/dashboard/">Explore the offline dashboard <svg><use href="#arrow"/></svg></a></details>
         <details><summary><span>v0.6</span> Review and adoption</summary><p>Review evidence and diffs before applying changes. Export a patch, reject it or roll back.</p></details>
         <details><summary><span>v0.7</span> Adaptive search</summary><p>Keep multiple promising candidates, skip duplicates and adapt model selection as the search progresses.</p></details>
         <details><summary><span>v0.8</span> Zoto integrations</summary><p>Use shared specifications and evaluations to improve prompts, skills and agent workflows.</p></details>
@@ -168,9 +169,13 @@
     <p>Try the recorded JSON parser demo without an account, an API key or any installation.</p>
     <button class="button primary" id="try"><svg><use href="#play"/></svg> Watch demo</button>
     <h3>Run locally with repository access</h3>
-    <p>From an Evo Forge checkout, use Node.js 22.13+ and pnpm 10. Score the bundled parser with a simulated AI judge at no cost.</p>
+    <p>From an Evo Forge checkout on Linux, use Node.js 22.13+ and pnpm 10. Run the size example and view its local dashboard without paid calls.</p>
     <pre id="commands">pnpm install
-EVO_FORGE_JEV_SIMULATE=1 pnpm run score</pre>
+pnpm build
+pnpm forge doctor
+pnpm forge init --template size --yes --suite demo
+pnpm forge run --offline --suite demo
+pnpm forge dashboard --suite demo</pre>
     <button class="button" id="copy-commands"><svg><use href="#copy"/></svg><span aria-live="polite">Copy commands</span></button>
     <p>For a live run, use <code>/z-evo-forge</code> with the Cursor plugin installed. Live agents require authentication, can incur charges and may edit the suite.</p>
   </dialog>

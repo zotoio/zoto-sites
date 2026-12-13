@@ -420,3 +420,17 @@ Prefer **DNS-01** challenge via Cloudflare when the site is already proxied (HTT
 - An `actionlint` CI job (actionlint v1.7.12, download script pinned by commit) lints all workflows, including shellcheck on `run:` blocks.
 - To pin a new action: resolve the tag to its commit (`git ls-remote https://github.com/OWNER/REPO refs/tags/vX.Y.Z`) and write `uses: OWNER/REPO@<sha> # vX.Y.Z`.
 - `appleboy/ssh-action` (holds the deploy SSH key) is pinned by SHA; replacing it with plain `ssh` and a forced-command key is a follow-up.
+
+## studio-verify (isolated behavioral tests for Studio projects)
+
+`studio-verify` (compose/projects/studio.yml) runs generated projects' `node --test` suites for Studio's auto-review, away from Studio's credentials. It runs from the `zoto-sites-studio` image (`node /app/docker/verify-worker.mjs`, grok-agent-studio) with `network_mode: none`, no `env_file`, no secrets or `/data` mount, a read-only root, `cap_drop: ALL`, `no-new-privileges`, Docker's default seccomp and 384 MB / 64 pids / 0.5 CPU. It refuses to start (exit 78) if it can see a non-loopback interface, a secret-looking env var, a secrets dir or Studio state. Studio talks to it only through `backends/studio/verify/{inbox,outbox}` (inbox read-only in the worker) and falls back to "isolated verification unavailable" when it is not running. Never give it a Docker socket, ports, networks, env_file or secrets.
+
+First rollout (manual, because the deploy script refuses changed service volumes): deploy grok-agent-studio with `docker/verify-worker.mjs` first, then on the droplet:
+
+```sh
+sudo install -d -o 1000 -g 1000 -m 0750 backends/studio/verify backends/studio/verify/inbox backends/studio/verify/outbox
+source scripts/compose-stack.sh && zoto_compose_init "$PWD" && docker compose -p zoto-sites "${COMPOSE_FILE_ARGS[@]}" up -d --no-deps --no-build studio studio-verify
+docker logs studio-verify   # expect: "studio-verify: isolated (loopback only, no credentials)"
+```
+
+After that, `scripts/deploy-sites.sh` recreates `studio-verify` with every deploy (it has no build of its own) and treats a restart loop as a failed deploy.

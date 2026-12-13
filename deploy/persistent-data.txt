@@ -28,6 +28,8 @@ ssl
 ./backends/botz.ai/usage
 ./backends/swarm/data
 ./backends/mcp/data
+# studio-verify job hand-off (ephemeral: Studio deletes each job after its verdict; not DATA).
+./backends/studio/verify
 ./backends/studio/data
 ${SSL_CERT_DIR:-./ssl}
 ./compose/otel

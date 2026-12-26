@@ -226,7 +226,102 @@ function renderHttpToHttpsRedirect(site) {
 `;
 }
 
+function safeIdentifier(id) {
+  return String(id).replace(/[^a-zA-Z0-9_]/g, '_');
+}
+
+function renderProxySite(site) {
+  const proxy = site.proxy;
+  if (!proxy || !proxy.upstream) {
+    throw new Error(`${site.id}: proxy site requires "proxy.upstream"`);
+  }
+  const safeId = safeIdentifier(site.id);
+  const serverNames = site.domains.join(' ');
+  const dynamicDns = proxy.dynamic_dns !== false;
+  const websocket = proxy.websocket === true;
+  const streaming = proxy.streaming === true;
+  const cacheHeaders = renderCacheHeaders(site.cache);
+  const fallbackName = `@${safeId}_unavailable`;
+  const connVar = `$${safeId}_connection_upgrade`;
+
+  const wsMap = websocket
+    ? `map $http_upgrade ${connVar} {
+    default upgrade;
+    ''      '';
+}
+
+`
+    : '';
+
+  const dnsBlock = dynamicDns
+    ? `        resolver 127.0.0.11 valid=30s ipv6=off;
+        set $dynamic_upstream "${proxy.upstream}";`
+    : '';
+  const passTarget = dynamicDns ? '$dynamic_upstream' : proxy.upstream;
+
+  const streamHeaders = streaming
+    ? `
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+        proxy_send_timeout 900s;`
+    : '';
+
+  const connectionHeaders = websocket
+    ? `
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection ${connVar};`
+    : streaming
+      ? `
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";`
+      : '';
+
+  const fallbackBlock = dynamicDns
+    ? `
+
+    location ${fallbackName} {
+        internal;
+        default_type text/plain;
+        add_header Cache-Control "no-store" always;
+        add_header Retry-After "5" always;
+        return 503 'Service temporarily unavailable. Please retry shortly.';
+    }`
+    : '';
+
+  const dynamicErrorHandling = dynamicDns
+    ? `
+        proxy_next_upstream error timeout http_502;
+        error_page 502 504 = ${fallbackName};`
+    : '';
+
+  return `${wsMap}${renderHttpToHttpsRedirect(site)}server {
+    listen 443 ssl;
+    http2 on;
+    server_name  ${serverNames};
+    client_max_body_size ${CLIENT_MAX_BODY_SIZE};
+    access_log /var/log/nginx/access.log ${TIMED_LOG_FORMAT};
+
+    location / {
+${dnsBlock ? `${dnsBlock}\n` : ''}        proxy_set_header Host $host;
+        proxy_read_timeout 900s;
+        proxy_connect_timeout 75s;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $host;${connectionHeaders}${streamHeaders}${cacheHeaders}
+        proxy_pass ${passTarget};${dynamicErrorHandling}
+    }${fallbackBlock}
+${ERROR_PAGE_BLOCK}
+}
+`;
+}
+
 function renderSite(site) {
+  if (site.type === 'proxy') {
+    return renderProxySite(site);
+  }
   const serverNames = site.domains.join(' ');
   const proxies = site.proxies || [];
   const apiFallbackName = proxies.some((p) => p.dynamic_dns)

@@ -197,7 +197,8 @@ function discoverSiteProxyUpstreamHosts() {
   }
   for (const file of fs.readdirSync(sitesDir).filter((f) => f.endsWith('.json'))) {
     const site = JSON.parse(fs.readFileSync(path.join(sitesDir, file), 'utf8'));
-    for (const proxy of site.proxies || []) {
+    const entries = [...(site.proxies || []), ...(site.proxy ? [site.proxy] : [])];
+    for (const proxy of entries) {
       const upstream = proxy?.upstream;
       if (!upstream || typeof upstream !== 'string') continue;
       try {

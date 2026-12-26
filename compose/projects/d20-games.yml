@@ -1,0 +1,50 @@
+# d20.zoto.io and *.d20.zoto.io — D20 Open Game Studio multi-game showcase & hosting.
+#
+# Source: a gitignored checkout at backends/d20-games, built from that repository's multi-stage Dockerfile.
+# Never commit private source code or secrets into this public repo.
+#
+# Initial setup on the droplet:
+#   git clone https://github.com/zotoio/D20-games.git backends/d20-games
+#   docker compose -p zoto-sites -f docker-compose.yml -f compose/projects/d20-games.yml up -d --build d20-games
+#
+# Nested-subdomain TLS note (*.d20.zoto.io):
+#   Cloudflare free Universal SSL covers d20.zoto.io but NOT second-level *.d20.zoto.io.
+#   Use Cloudflare Advanced Certificate Manager / Total TLS (proxied), or DNS-only records with
+#   a Let's Encrypt DNS-01 wildcard certificate covering d20.zoto.io and *.d20.zoto.io.
+services:
+  d20-games:
+    build:
+      context: ./backends/d20-games
+      dockerfile: Dockerfile
+    image: zoto-sites-d20-games
+    container_name: d20-games
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=32m,uid=1000,gid=1000,mode=0700
+    stop_signal: SIGTERM
+    stop_grace_period: 15s
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "4320"
+      BASE_DOMAIN: d20.zoto.io
+      TRUST_PROXY: "1"
+      ALLOW_LOCALHOST: "1"
+      D20_RUNTIME_DIR: /app/runtime
+    # No `ports:` — reachable only as http://d20-games:4320 from nginx.
+    expose:
+      - "4320"
+    mem_limit: 512m
+    pids_limit: 128
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -109,3 +109,25 @@ test('botz.ai project proxies support blue/green switching and a JSON-RPC 503 fa
     assert.equal(body.error.data.transient, true);
   }
 });
+
+test('d20.zoto.io proxies apex and wildcard game subdomains with dynamic DNS, WebSockets, and unbuffered Range streaming', () => {
+  const conf = fs.readFileSync(path.join(ROOT, 'nginx-conf/d20.zoto.io.conf'), 'utf8');
+  assert.match(conf, /map \$http_upgrade \$d20_zoto_io_connection_upgrade \{/);
+  assert.match(conf, /server_name\s+d20\.zoto\.io \*\.d20\.zoto\.io;/);
+  assert.match(conf, /return 301 https:\/\/\$host\$request_uri;/);
+  assert.match(conf, /resolver 127\.0\.0\.11 valid=30s ipv6=off;/);
+  assert.match(conf, /set \$dynamic_upstream "http:\/\/d20-games:4320";/);
+  assert.match(conf, /proxy_pass \$dynamic_upstream;/);
+  assert.doesNotMatch(conf, /proxy_pass http:\/\/d20-games:4320;/);
+  assert.match(conf, /proxy_set_header Host \$host;/);
+  assert.match(conf, /proxy_set_header X-Forwarded-Proto https;/);
+  assert.match(conf, /proxy_set_header X-Forwarded-Host \$host;/);
+  assert.match(conf, /proxy_http_version 1\.1;/);
+  assert.match(conf, /proxy_set_header Upgrade \$http_upgrade;/);
+  assert.match(conf, /proxy_set_header Connection \$d20_zoto_io_connection_upgrade;/);
+  assert.match(conf, /proxy_buffering off;/);
+  assert.match(conf, /proxy_request_buffering off;/);
+  assert.match(conf, /proxy_cache off;/);
+  assert.doesNotMatch(conf, /proxy_intercept_errors on;/);
+  assert.match(conf, /error_page 502 504 = @d20_zoto_io_unavailable;/);
+});

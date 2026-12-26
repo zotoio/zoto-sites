@@ -95,3 +95,5 @@ backends/otel/
 backends/grok-agent-studio/
 backends/studio/data/
 backends/studio/verify/
+# d20.zoto.io: private source checkout (see compose/projects/d20-games.yml)
+backends/d20-games/

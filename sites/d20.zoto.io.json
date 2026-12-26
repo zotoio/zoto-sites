@@ -1,0 +1,14 @@
+{
+  "id": "d20.zoto.io",
+  "domains": [
+    "d20.zoto.io",
+    "*.d20.zoto.io"
+  ],
+  "type": "proxy",
+  "proxy": {
+    "upstream": "http://d20-games:4320",
+    "dynamic_dns": true,
+    "websocket": true,
+    "streaming": true
+  }
+}

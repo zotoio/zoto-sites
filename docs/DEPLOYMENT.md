@@ -17,7 +17,7 @@ discord (Docker) ◄── Discord API (outbound only)
 | --- | --- |
 | **Cloudflare** | Public DNS, TLS to visitors, CDN caching for static assets |
 | **Droplet (host)** | Docker Compose, Let's Encrypt cert storage, `deploy` user |
-| **nginx container** | Terminates origin TLS; vhosts inherit `krewh/hardened-nginx` paths under `/etc/nginx/ssl/` (populated from `./ssl/` at start — see [Production TLS](#production-tls-existing-lets-encrypt-on-the-host)) |
+| **nginx container** | Terminates origin TLS; vhosts inherit the image default certificate paths under `/etc/nginx/ssl/` (populated from `./ssl/` at start — see [Production TLS](#production-tls-existing-lets-encrypt-on-the-host)) |
 | **botz container** | Dynamic editorial API; optional Cloudflare cache purge via API |
 
 All services are managed with **Docker Compose** from the repository root.

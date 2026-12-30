@@ -1,7 +1,7 @@
 import dotenv from 'dotenv';
 import express from 'express';
 import axios from 'axios';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import bodyParser from 'body-parser';
 import OpenAI from 'openai';
 import fs from 'fs';

@@ -73,18 +73,24 @@ restore_untracked_overwrites() {
 }
 clear_untracked_overwrites() {
   local f
+  # Only paths this fast-forward will write. Walking every untracked file is not
+  # safe here: the live checkout can still be on a commit whose .gitignore does
+  # not ignore backends/d20-games, and a per-file scan of that tree can run
+  # until the deploy SSH timeout with no further log output.
   while IFS= read -r -d '' f; do
-    if g cat-file -e "${SHA}:${f}" 2>/dev/null; then
+    [ -n "$f" ] || continue
+    if { [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; } && ! g ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
       $SUDO -u "$OWNER" mkdir -p "$UNTRACKED_BACKUP/$(dirname "$f")"
       $SUDO -u "$OWNER" mv "$ROOT/$f" "$UNTRACKED_BACKUP/$f"
-      if [ "$($SUDO -u "$OWNER" git hash-object "$UNTRACKED_BACKUP/$f")" = "$(g rev-parse "${SHA}:${f}")" ]; then
-        log "removed identical untracked $f so the committed file can be checked out"
+      if [ -f "$UNTRACKED_BACKUP/$f" ] && [ "$($SUDO -u "$OWNER" git hash-object "$UNTRACKED_BACKUP/$f")" = "$(g rev-parse "${SHA}:${f}")" ]; then
+        log "moved identical untracked $f aside so the committed file can be checked out"
       else
         log "moved differing untracked $f to $UNTRACKED_BACKUP/$f so the committed file can be checked out"
       fi
     fi
-  done < <(g ls-files -z --others --exclude-standard)
+  done < <(g diff -z --name-only --no-renames --diff-filter=ACMRT "$PREV" "$SHA")
 }
+log "checking untracked paths that ${SHA:0:12} will write"
 clear_untracked_overwrites
 if ! g merge --ff-only --quiet "$SHA"; then
   restore_untracked_overwrites

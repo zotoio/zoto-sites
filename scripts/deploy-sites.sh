@@ -59,7 +59,38 @@ MOUNTS_BEFORE="$(mounts)"
 
 g fetch --quiet origin main
 g merge-base --is-ancestor "$SHA" origin/main || { echo "deploy: $SHA is not on origin/main" >&2; exit 5; }
-g merge --ff-only --quiet "$SHA"
+
+# A hand-copied file on the droplet can sit untracked at a path the incoming commit now tracks.
+# git merge --ff-only refuses to overwrite those files. Move them aside, keep a copy, then merge.
+UNTRACKED_BACKUP="/tmp/zoto-sites-untracked-overwrite-$STAMP"
+restore_untracked_overwrites() {
+  local f
+  [ -d "$UNTRACKED_BACKUP" ] || return 0
+  while IFS= read -r -d '' f; do
+    $SUDO -u "$OWNER" mkdir -p "$ROOT/$(dirname "$f")"
+    $SUDO -u "$OWNER" mv "$UNTRACKED_BACKUP/$f" "$ROOT/$f"
+  done < <($SUDO -u "$OWNER" find "$UNTRACKED_BACKUP" -type f -printf '%P\0')
+}
+clear_untracked_overwrites() {
+  local f
+  while IFS= read -r -d '' f; do
+    if g cat-file -e "${SHA}:${f}" 2>/dev/null; then
+      $SUDO -u "$OWNER" mkdir -p "$UNTRACKED_BACKUP/$(dirname "$f")"
+      $SUDO -u "$OWNER" mv "$ROOT/$f" "$UNTRACKED_BACKUP/$f"
+      if [ "$($SUDO -u "$OWNER" git hash-object "$UNTRACKED_BACKUP/$f")" = "$(g rev-parse "${SHA}:${f}")" ]; then
+        log "removed identical untracked $f so the committed file can be checked out"
+      else
+        log "moved differing untracked $f to $UNTRACKED_BACKUP/$f so the committed file can be checked out"
+      fi
+    fi
+  done < <(g ls-files -z --others --exclude-standard)
+}
+clear_untracked_overwrites
+if ! g merge --ff-only --quiet "$SHA"; then
+  restore_untracked_overwrites
+  echo "deploy: fast-forward to ${SHA:0:12} failed" >&2
+  exit 7
+fi
 
 if [ "$(mounts)" != "$MOUNTS_BEFORE" ]; then
   echo "deploy: service volume config changed; refusing automated deploy" >&2

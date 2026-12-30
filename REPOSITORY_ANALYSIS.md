@@ -53,7 +53,7 @@ The nginx service mounts `./backends/botz.ai/cache` to `/usr/share/nginx/html/bo
 
 ### nginx
 
-The root `Dockerfile` uses `krewh/hardened-nginx`, copies `www/` into `/usr/share/nginx/html`, and copies `nginx-conf/` into `/etc/nginx/conf.d/sites`.
+The root `Dockerfile` uses official `nginx:stable-alpine` with the hardened TLS and header defaults in `docker/nginx/`, copies `www/` into `/usr/share/nginx/html`, and copies `nginx-conf/` into `/etc/nginx/conf.d/sites`.
 
 There are five virtual host configs:
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# krewh/hardened-nginx generates certs in /etc/nginx/ssl at startup; vhosts inherit those paths.
+# The nginx image expects certs in /etc/nginx/ssl; vhosts inherit those paths.
 # Host LE or migrated certs live in /etc/nginx/certs (bind mount from ./ssl). Copy into /etc/nginx/ssl
 # when present so a recreated container serves the same material without writing over a :ro mount.
 set -e

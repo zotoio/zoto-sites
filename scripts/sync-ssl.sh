@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Copy existing host Let's Encrypt certificates into ssl/ (mounted at /etc/nginx/certs in nginx).
-# docker/nginx-entrypoint.sh copies them into /etc/nginx/ssl where hardened-nginx expects them.
+# docker/nginx-entrypoint.sh copies them into /etc/nginx/ssl where the nginx image expects them.
 # Production droplets already have certs under /etc/letsencrypt/live/<name>/.
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

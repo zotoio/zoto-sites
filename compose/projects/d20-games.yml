@@ -11,6 +11,7 @@
 #   Cloudflare free Universal SSL covers d20.zoto.io but NOT second-level *.d20.zoto.io.
 #   Use Cloudflare Advanced Certificate Manager / Total TLS (proxied), or DNS-only records with
 #   a Let's Encrypt DNS-01 wildcard certificate covering d20.zoto.io and *.d20.zoto.io.
+#   The origin vhost reads that pair from ssl/d20/ (mounted at /etc/nginx/certs/d20/).
 services:
   d20-games:
     build:

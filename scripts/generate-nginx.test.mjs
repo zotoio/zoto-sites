@@ -121,6 +121,12 @@ test('d20.zoto.io proxies apex and wildcard game subdomains with dynamic DNS, We
   const conf = fs.readFileSync(path.join(ROOT, 'nginx-conf/d20.zoto.io.conf'), 'utf8');
   assert.match(conf, /map \$http_upgrade \$d20_zoto_io_connection_upgrade \{/);
   assert.match(conf, /server_name\s+d20\.zoto\.io \*\.d20\.zoto\.io;/);
+  assert.match(
+    conf,
+    /listen 443 ssl;\n    ssl_certificate \/etc\/nginx\/certs\/d20\/fullchain\.pem;\n    ssl_certificate_key \/etc\/nginx\/certs\/d20\/privkey\.pem;/
+  );
+  const botz = fs.readFileSync(path.join(ROOT, 'nginx-conf/botz.ai.conf'), 'utf8');
+  assert.doesNotMatch(botz, /ssl_certificate/);
   assert.match(conf, /return 301 https:\/\/\$host\$request_uri;/);
   assert.match(conf, /resolver 127\.0\.0\.11 valid=30s ipv6=off;/);
   assert.match(conf, /set \$dynamic_upstream "http:\/\/d20-games:4320";/);

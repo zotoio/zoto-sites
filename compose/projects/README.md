@@ -54,7 +54,7 @@ The botz editorial archive at `backends/botz.ai/cache` is guarded separately —
 
 `compose/projects/d20-games.yml` runs the multi-game showcase and subdomain host from a gitignored checkout at `backends/d20-games` (`d20.zoto.io` and `*.d20.zoto.io`). The hardened non-root read-only container listens internally on `http://d20-games:4320` (zero host ports, zero persistent bind mounts, zero secrets). `sites/d20.zoto.io.json` generates a full-site reverse proxy with dynamic Docker DNS, WebSocket upgrade support (for multiplayer `/api/ws` hubs), and `proxy_buffering off` for HTTP `206 Partial Content` video range streaming.
 
-**Nested-subdomain TLS caveat:** Cloudflare free Universal SSL covers `d20.zoto.io` but not second-level `*.d20.zoto.io` hostnames. Enable Cloudflare Advanced Certificate Manager / Total TLS if proxying `*.d20.zoto.io`, or use DNS-only records with a Let's Encrypt DNS-01 wildcard certificate covering `d20.zoto.io` and `*.d20.zoto.io`.
+**Nested-subdomain TLS caveat:** Cloudflare free Universal SSL covers `d20.zoto.io` but not second-level `*.d20.zoto.io` hostnames. These hosts are DNS-only, so the vhost serves the Let's Encrypt DNS-01 wildcard at host `ssl/d20/fullchain.pem` and `ssl/d20/privkey.pem` (container paths `/etc/nginx/certs/d20/`). Deploy fails if `d20.zoto.io`, `facetfall.d20.zoto.io`, or `highland-fury.d20.zoto.io` serves `CN=localhost` or a certificate that does not cover that hostname.
 
 ## studio.botz.ai
 

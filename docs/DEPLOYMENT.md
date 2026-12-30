@@ -30,8 +30,8 @@ All services are managed with **Docker Compose** from the repository root.
 
 | Stage | Behaviour |
 | --- | --- |
-| **Origin today** | On each container start, the entrypoint runs `openssl` and writes a fresh self-signed `default_cert.pem` / `default_key.pem` under `/etc/nginx/ssl/`. Site vhosts do not set `ssl_certificate`; they use the base image defaults at those paths. There is no long-lived “real” origin cert to preserve across recreates. |
-| **After this PR** | Host `./ssl/` → container `/etc/nginx/certs:ro`. `docker/nginx-entrypoint.sh` copies a **complete** pair from the mount (`fullchain.pem`+`privkey.pem` or `default_cert.pem`+`default_key.pem`) into `/etc/nginx/ssl/` before `nginx` starts. If `ssl/` is empty, it generates the same self-signed fallback as today. |
+| **Cloudflare-fronted vhosts** | They inherit `/etc/nginx/ssl/default_cert.pem`. If host `ssl/` has no complete default pair, the entrypoint generates a self-signed `CN=localhost` certificate for those vhosts only. |
+| **d20.zoto.io** | Reached directly. The vhost sets `ssl_certificate` to `/etc/nginx/certs/d20/fullchain.pem` and `ssl_certificate_key` to `/etc/nginx/certs/d20/privkey.pem` (host `ssl/d20/`, bind-mounted read-only). The entrypoint refuses to start if that pair is missing, and deploy runs `scripts/check-direct-tls.sh`, which fails if `d20.zoto.io`, `facetfall.d20.zoto.io`, or `highland-fury.d20.zoto.io` serves `CN=localhost` or a certificate that does not cover that hostname. |
 | **sync-ssl.sh** | When host Let's Encrypt material exists under `/etc/letsencrypt/live/<name>/`, copies `fullchain.pem` and `privkey.pem` into `ssl/` (never committed). |
 
 | File in `ssl/` | Typical source |

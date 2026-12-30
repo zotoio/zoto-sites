@@ -156,6 +156,10 @@ health() {
     if [ $ok = 1 ]; then
       [ "$($SUDO docker inspect -f '{{.State.Running}}' discord 2>/dev/null)" = true ] || { ok=0; c=discord; code="not running"; }
     fi
+    # d20 is DNS-only. A recreated nginx must keep serving the real origin cert, not CN=localhost.
+    if [ $ok = 1 ]; then
+      "$ROOT/scripts/check-direct-tls.sh" 127.0.0.1:443 || { ok=0; c=d20.zoto.io; code="certificate"; }
+    fi
     [ $ok = 1 ] && { log "health ok (${checks[*]} = 200; discord running)"; return 0; }
     sleep 6
   done

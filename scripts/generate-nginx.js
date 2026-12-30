@@ -214,6 +214,22 @@ function renderBotzEditorialCacheBlocks() {
     }`;
 }
 
+// Directly reached vhosts (DNS-only, not Cloudflare) must name their own origin
+// certificate. Inheriting the generated CN=localhost default breaks browsers.
+function renderOriginCertificate(site) {
+  const cert = site.ssl_certificate;
+  const key = site.ssl_certificate_key;
+  if (cert == null && key == null) return '';
+  if (typeof cert !== 'string' || typeof key !== 'string') {
+    throw new Error(`${site.id}: ssl_certificate and ssl_certificate_key must both be set`);
+  }
+  const allowed = /^\/etc\/nginx\/certs\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+$/;
+  if (!allowed.test(cert) || !allowed.test(key)) {
+    throw new Error(`${site.id}: certificate paths must be files under /etc/nginx/certs/`);
+  }
+  return `    ssl_certificate ${cert};\n    ssl_certificate_key ${key};\n`;
+}
+
 function renderHttpToHttpsRedirect(site) {
   const serverNames = site.domains.join(' ');
   return `server {
@@ -298,7 +314,7 @@ function renderProxySite(site) {
 
   return `${wsMap}${renderHttpToHttpsRedirect(site)}server {
     listen 443 ssl;
-    http2 on;
+${renderOriginCertificate(site)}    http2 on;
     server_name  ${serverNames};
     client_max_body_size ${CLIENT_MAX_BODY_SIZE};
     access_log /var/log/nginx/access.log ${TIMED_LOG_FORMAT};
@@ -337,7 +353,7 @@ function renderSite(site) {
 
   return `${renderHttpToHttpsRedirect(site)}server {
     listen 443 ssl;
-    http2 on;
+${renderOriginCertificate(site)}    http2 on;
     server_name  ${serverNames};
     client_max_body_size ${CLIENT_MAX_BODY_SIZE};
 

@@ -90,6 +90,7 @@ jobs:
           bash -n scripts/compose-stack.sh
           bash -n scripts/deploy-backend.sh
           bash -n scripts/deploy-sites.sh
+          bash -n scripts/check-direct-tls.sh
           bash -n scripts/backup-data.sh
           bash -n scripts/botz-keys.sh
           bash -n scripts/rotate-storage-key.sh
@@ -107,13 +108,38 @@ jobs:
           done
           docker run --rm "${HOST_ARGS[@]}" --entrypoint /bin/sh zoto-sites-nginx-ci -ec '
             CERT_DIR=/etc/nginx/ssl
-            mkdir -p "$CERT_DIR"
+            mkdir -p "$CERT_DIR" /etc/nginx/certs/d20
             if [ ! -s "$CERT_DIR/default_cert.pem" ]; then
               openssl req -subj "/CN=localhost" -x509 -newkey rsa:4096 -nodes \
                 -keyout "$CERT_DIR/default_key.pem" -out "$CERT_DIR/default_cert.pem" -days 365
             fi
+            openssl req -subj "/CN=d20.zoto.io" -x509 -newkey rsa:2048 -nodes \
+              -keyout /etc/nginx/certs/d20/privkey.pem -out /etc/nginx/certs/d20/fullchain.pem -days 1 \
+              -addext "subjectAltName=DNS:d20.zoto.io,DNS:*.d20.zoto.io"
             nginx -t
           '
+          # Default cert stays CN=localhost. d20 must still present its own certificate.
+          tls_dir="$(mktemp -d)"
+          mkdir -p "$tls_dir/d20"
+          openssl req -subj "/CN=d20.zoto.io" -x509 -newkey rsa:2048 -nodes \
+            -keyout "$tls_dir/d20/privkey.pem" -out "$tls_dir/d20/fullchain.pem" -days 1 \
+            -addext "subjectAltName=DNS:d20.zoto.io,DNS:*.d20.zoto.io"
+          docker rm -f zoto-sites-nginx-tls-ci >/dev/null 2>&1 || true
+          docker run -d --name zoto-sites-nginx-tls-ci -p 18443:443 \
+            -v "$tls_dir:/etc/nginx/certs:ro" zoto-sites-nginx-ci
+          for _ in $(seq 1 30); do
+            if scripts/check-direct-tls.sh 127.0.0.1:18443; then
+              docker rm -f zoto-sites-nginx-tls-ci >/dev/null
+              rm -rf "$tls_dir"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs zoto-sites-nginx-tls-ci || true
+          docker rm -f zoto-sites-nginx-tls-ci >/dev/null || true
+          rm -rf "$tls_dir"
+          echo "d20 TLS check failed: directly reached vhost served CN=localhost or no certificate" >&2
+          exit 1
 
       - name: botz.ai OpenAI image API contract
         run: |

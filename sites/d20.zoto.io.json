@@ -5,6 +5,8 @@
     "*.d20.zoto.io"
   ],
   "type": "proxy",
+  "ssl_certificate": "/etc/nginx/certs/d20/fullchain.pem",
+  "ssl_certificate_key": "/etc/nginx/certs/d20/privkey.pem",
   "proxy": {
     "upstream": "http://d20-games:4320",
     "dynamic_dns": true,

@@ -73,13 +73,12 @@ restore_untracked_overwrites() {
 }
 clear_untracked_overwrites() {
   local f
-  # Only paths this fast-forward will write. Walking every untracked file is not
-  # safe here: the live checkout can still be on a commit whose .gitignore does
-  # not ignore backends/d20-games, and a per-file scan of that tree can run
-  # until the deploy SSH timeout with no further log output.
+  # Only paths the incoming commit adds. Do not run ls-files --others: on the
+  # droplet that listing itself stalled the 5d5bdda deploy for 37 minutes,
+  # before the merge, because the checkout does not yet ignore backends/d20-games.
   while IFS= read -r -d '' f; do
     [ -n "$f" ] || continue
-    if { [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; } && ! g ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+    if [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; then
       $SUDO -u "$OWNER" mkdir -p "$UNTRACKED_BACKUP/$(dirname "$f")"
       $SUDO -u "$OWNER" mv "$ROOT/$f" "$UNTRACKED_BACKUP/$f"
       if [ -f "$UNTRACKED_BACKUP/$f" ] && [ "$($SUDO -u "$OWNER" git hash-object "$UNTRACKED_BACKUP/$f")" = "$(g rev-parse "${SHA}:${f}")" ]; then
@@ -88,7 +87,7 @@ clear_untracked_overwrites() {
         log "moved differing untracked $f to $UNTRACKED_BACKUP/$f so the committed file can be checked out"
       fi
     fi
-  done < <(g diff -z --name-only --no-renames --diff-filter=ACMRT "$PREV" "$SHA")
+  done < <(g diff -z --name-only --diff-filter=A HEAD "$SHA")
 }
 log "checking untracked paths that ${SHA:0:12} will write"
 clear_untracked_overwrites

@@ -73,18 +73,23 @@ restore_untracked_overwrites() {
 }
 clear_untracked_overwrites() {
   local f
+  # Only paths the incoming commit adds. Do not run ls-files --others: on the
+  # droplet that listing itself stalled the 5d5bdda deploy for 37 minutes,
+  # before the merge, because the checkout does not yet ignore backends/d20-games.
   while IFS= read -r -d '' f; do
-    if g cat-file -e "${SHA}:${f}" 2>/dev/null; then
+    [ -n "$f" ] || continue
+    if [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; then
       $SUDO -u "$OWNER" mkdir -p "$UNTRACKED_BACKUP/$(dirname "$f")"
       $SUDO -u "$OWNER" mv "$ROOT/$f" "$UNTRACKED_BACKUP/$f"
-      if [ "$($SUDO -u "$OWNER" git hash-object "$UNTRACKED_BACKUP/$f")" = "$(g rev-parse "${SHA}:${f}")" ]; then
-        log "removed identical untracked $f so the committed file can be checked out"
+      if [ -f "$UNTRACKED_BACKUP/$f" ] && [ "$($SUDO -u "$OWNER" git hash-object "$UNTRACKED_BACKUP/$f")" = "$(g rev-parse "${SHA}:${f}")" ]; then
+        log "moved identical untracked $f aside so the committed file can be checked out"
       else
         log "moved differing untracked $f to $UNTRACKED_BACKUP/$f so the committed file can be checked out"
       fi
     fi
-  done < <(g ls-files -z --others --exclude-standard)
+  done < <(g diff -z --name-only --diff-filter=A HEAD "$SHA")
 }
+log "checking untracked paths that ${SHA:0:12} will write"
 clear_untracked_overwrites
 if ! g merge --ff-only --quiet "$SHA"; then
   restore_untracked_overwrites

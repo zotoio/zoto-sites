@@ -4,7 +4,7 @@
 set -euo pipefail
 
 CONNECT="${1:-127.0.0.1:443}"
-HOSTS=(d20.zoto.io facetfall.d20.zoto.io)
+HOSTS=(d20.zoto.io facetfall.d20.zoto.io highland-fury.d20.zoto.io)
 
 command -v openssl >/dev/null || { echo "check-direct-tls: openssl is required" >&2; exit 1; }
 
@@ -15,13 +15,14 @@ for host in "${HOSTS[@]}"; do
     exit 1
   fi
   subject="$(printf '%s\n' "$pem" | openssl x509 -noout -subject)"
-  san="$(printf '%s\n' "$pem" | openssl x509 -noout -ext subjectAltName 2>/dev/null || true)"
   if printf '%s\n' "$subject" | grep -Eq 'CN[[:space:]]*=[[:space:]]*localhost'; then
     echo "check-direct-tls: ${host} serves ${subject}" >&2
     exit 1
   fi
-  if ! printf '%s\n%s\n' "$subject" "$san" | grep -Fq 'd20.zoto.io'; then
-    echo "check-direct-tls: ${host} certificate does not cover d20.zoto.io (${subject})" >&2
+  # openssl -checkhost exits 0 even when the name does not match; read the result line.
+  match="$(printf '%s\n' "$pem" | openssl x509 -noout -checkhost "$host")"
+  if ! printf '%s\n' "$match" | grep -Fq 'does match certificate'; then
+    echo "check-direct-tls: ${host} certificate does not cover that name (${subject}; ${match})" >&2
     exit 1
   fi
   echo "check-direct-tls: ${host} ${subject}"

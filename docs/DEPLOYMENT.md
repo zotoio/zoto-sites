@@ -31,7 +31,7 @@ All services are managed with **Docker Compose** from the repository root.
 | Stage | Behaviour |
 | --- | --- |
 | **Cloudflare-fronted vhosts** | They inherit `/etc/nginx/ssl/default_cert.pem`. If host `ssl/` has no complete default pair, the entrypoint generates a self-signed `CN=localhost` certificate for those vhosts only. |
-| **d20.zoto.io** | Reached directly. The vhost sets `ssl_certificate` to `/etc/nginx/certs/d20/fullchain.pem` and `ssl_certificate_key` to `/etc/nginx/certs/d20/privkey.pem` (host `ssl/d20/`, bind-mounted read-only). The entrypoint refuses to start if that pair is missing, and deploy runs `scripts/check-direct-tls.sh`, which fails if `d20.zoto.io` or `facetfall.d20.zoto.io` serves `CN=localhost`. |
+| **d20.zoto.io** | Reached directly. The vhost sets `ssl_certificate` to `/etc/nginx/certs/d20/fullchain.pem` and `ssl_certificate_key` to `/etc/nginx/certs/d20/privkey.pem` (host `ssl/d20/`, bind-mounted read-only). The entrypoint refuses to start if that pair is missing, and deploy runs `scripts/check-direct-tls.sh`, which fails if `d20.zoto.io`, `facetfall.d20.zoto.io`, or `highland-fury.d20.zoto.io` serves `CN=localhost` or a certificate that does not cover that hostname. |
 | **sync-ssl.sh** | When host Let's Encrypt material exists under `/etc/letsencrypt/live/<name>/`, copies `fullchain.pem` and `privkey.pem` into `ssl/` (never committed). |
 
 | File in `ssl/` | Typical source |

@@ -68,7 +68,7 @@ restore_untracked_overwrites() {
   [ -d "$UNTRACKED_BACKUP" ] || return 0
   while IFS= read -r -d '' f; do
     $SUDO -u "$OWNER" mkdir -p "$ROOT/$(dirname "$f")"
-    $SUDO -u "$OWNER" mv "$UNTRACKED_BACKUP/$f" "$ROOT/$f"
+    $SUDO -u "$OWNER" cp -a "$UNTRACKED_BACKUP/$f" "$ROOT/$f"
   done < <($SUDO -u "$OWNER" find "$UNTRACKED_BACKUP" -type f -printf '%P\0')
 }
 clear_untracked_overwrites() {
@@ -95,6 +95,7 @@ fi
 if [ "$(mounts)" != "$MOUNTS_BEFORE" ]; then
   echo "deploy: service volume config changed; refusing automated deploy" >&2
   g reset --quiet --keep "$PREV"
+  restore_untracked_overwrites
   exit 6
 fi
 
@@ -159,6 +160,7 @@ health() {
 rollback() {
   echo "deploy: rolling back to ${PREV:0:12}" >&2
   g reset --quiet --keep "$PREV"
+  restore_untracked_overwrites
   if [ "$STUDIO_SWAPPED" = 1 ]; then
     $SUDO mv "$STUDIO_SRC" "$STUDIO_SRC.failed-$STAMP"
     $SUDO cp -a "$STUDIO_SRC.prev-$STAMP" "$STUDIO_SRC"

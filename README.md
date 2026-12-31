@@ -106,6 +106,17 @@ yarn start:dev          # botz backend + www/botz.ai static dev server
 yarn start:zoto:dev     # zoto.io local stack (if configured)
 ```
 
+## Hosted `*.botz.ai` backends
+
+| Host | Compose service | Source checkout | Secrets |
+| --- | --- | --- | --- |
+| `mcp.botz.ai` | `botz-mcp` | `backends/botz-mcp` | `backends/mcp/.env` |
+| `swarm.botz.ai` | `swarm` | `backends/botz-mcp-swarm` | `backends/swarm/.env` |
+| `studio.botz.ai` | `studio` | `backends/grok-agent-studio` | `backends/studio/.env` |
+| `analysis.botz.ai` | `analysis` | `backends/model-analysis-tools` | `backends/analysis/.env` |
+
+See `compose/projects/README.md` and `docs/DEPLOYMENT.md` for deploy paths (`deploy-sites.sh` vs `deploy-backend.sh`).
+
 ## CI
 
 - **Pull requests**: `.github/workflows/ci.yml` verifies `nginx-conf/` matches `sites/`.

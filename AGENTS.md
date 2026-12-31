@@ -43,9 +43,13 @@ Run in a **tmux** session for long-lived dev (`botz-dev` or similar). Nodemon re
 
 Fresh `/editorials` generation calls NewsAPI and OpenAI. For UI/API wiring tests without real keys, use placeholder keys in `.env` and add several hourly cache files under `CACHE_DIR` named `YYYY-MM-DD-HH.json` (see existing production cache layout). **Navigation logic can throw if fewer than ~4 cache JSON files exist** when serving cached editorials (edge case in `getNextAndPreviousFilenames`).
 
+### analysis.botz.ai (Docker / production)
+
+Hosted **model-analysis-tools** site: compose fragment `compose/projects/analysis.yml`, nginx project `projects/botz.ai/analysis/`. Private source at `backends/model-analysis-tools` (gitignored); secrets in `backends/analysis/.env` from `backends/analysis/.env.example`. Required for full SSO: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ANALYSIS_SESSION_SECRET`, plus optional `ANALYSIS_API_KEY`, `CURSOR_API_KEY`, `TYPESAFE_API_KEY` / `JEV_API_KEY`. The app listens on port **8780** (`ANALYSIS_PORT`); health at `/health` and `/api/health`. Starts without GitHub OAuth env and serves public pages (SSO routes return 503 until configured). Pipeline deploy includes `analysis` in `scripts/deploy-sites.sh` with the same source-refresh pattern as studio.
+
 ### Docker (optional)
 
-`docker compose up` builds nginx + botz + discord; requires real `.env` files and TLS-capable nginx image. Local dev is usually simpler with `yarn start:dev`.
+`docker compose up` merges `compose/projects/*.yml` (today, studio, analysis, botz-mcp, swarm, etc.); requires real `.env` files and TLS-capable nginx image. Local dev for botz.ai is usually simpler with `yarn start:dev`.
 
 ### Other sites
 

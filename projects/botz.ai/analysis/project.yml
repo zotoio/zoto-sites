@@ -1,0 +1,10 @@
+enabled: true
+type: proxy
+title: analysis.botz.ai
+# Model Analysis Tools site: public pages, GitHub SSO, Streamable HTTP MCP at /mcp.
+# Authenticated app: never cache at Cloudflare or in browsers.
+cache: no-store
+proxy:
+  upstream: http://analysis:8780
+  # Streamable HTTP/SSE for /mcp (same pattern as mcp.botz.ai).
+  streaming: true

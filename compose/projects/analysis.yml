@@ -1,0 +1,45 @@
+# analysis.botz.ai — Model Analysis Tools hosted site (zotoio/model-analysis-tools, private).
+#
+# Source: gitignored checkout at backends/model-analysis-tools (root Dockerfile).
+#   git clone git@github.com:zotoio/model-analysis-tools.git backends/model-analysis-tools
+# Secrets: backends/analysis/.env (copy backends/analysis/.env.example, chmod 600).
+# State (suites, results, OAuth clients) persists in backends/analysis/data.
+# The process listens without GitHub OAuth env: public pages and /health stay up; SSO routes return 503 until configured.
+services:
+  analysis:
+    build:
+      context: ./backends/model-analysis-tools
+      dockerfile: Dockerfile
+    image: zoto-sites-analysis
+    container_name: analysis
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
+    env_file:
+      - ./backends/analysis/.env
+    environment:
+      ANALYSIS_HOST: 0.0.0.0
+      ANALYSIS_PORT: 8780
+      ANALYSIS_DATA_DIR: /data
+      ANALYSIS_GITHUB_ORG: zotoio
+    expose:
+      - "8780"
+    volumes:
+      - ./backends/analysis/data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8780/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    mem_limit: 1024m
+
+  nginx:
+    depends_on:
+      - analysis

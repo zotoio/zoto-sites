@@ -3,7 +3,8 @@
 # Usage (on the droplet, as the SSH deploy user with sudo): scripts/deploy-sites.sh <full-commit-sha>
 #
 # Every deploy builds and then recreates every service whose source this deploy owns:
-#   botz, nginx, today, discord (sources in this repo) and studio (backends/grok-agent-studio).
+#   botz, nginx, today, discord (sources in this repo), studio (backends/grok-agent-studio),
+#   and analysis (backends/model-analysis-tools).
 # botz-mcp and swarm are not touched: they have their own blue/green deploy (scripts/deploy-backend.sh).
 #
 # Studio source: before building, the checkout at backends/grok-agent-studio is refreshed to the latest
@@ -18,8 +19,9 @@
 # any failure rolls back code, studio source and images.
 #
 # Data safety: never touches backends/botz.ai/cache (images, article JSON), usage, backends/studio/.env,
-# backends/studio/data or /etc/botz/secrets. No git clean/reset --hard, no compose down, no volume removal,
-# no rsync. Rollback restores only code images, nginx config, the studio source tree and the git ref.
+# backends/studio/data, backends/analysis/.env, backends/analysis/data or /etc/botz/secrets. No git clean/reset
+# --hard, no compose down, no volume removal, no rsync. Rollback restores only code images, nginx config,
+# the studio/analysis source trees and the git ref.
 set -euo pipefail
 
 SHA="${1:?usage: deploy-sites.sh <commit-sha>}"
@@ -30,12 +32,15 @@ OWNER="$(stat -c %U "$ROOT")"
 LOCK=/var/lock/zoto-sites-deploy.lock
 LOG_DIR=/var/log/zoto-sites-deploy
 SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
-SERVICES=(botz nginx today discord studio)
+SERVICES=(botz nginx today discord studio analysis)
 # Run from the studio image (no build of their own): the isolated test verifier.
 SIDECARS=(studio-verify)
 STUDIO_SRC="$ROOT/backends/grok-agent-studio"
 STUDIO_NEXT="$STUDIO_SRC.next"
 STUDIO_REPO="${STUDIO_REPO:-git@github.com:zotoio/grok-agent-studio.git}"
+ANALYSIS_SRC="$ROOT/backends/model-analysis-tools"
+ANALYSIS_NEXT="$ANALYSIS_SRC.next"
+ANALYSIS_REPO="${ANALYSIS_REPO:-git@github.com:zotoio/model-analysis-tools.git}"
 
 log() { echo "deploy: $*"; }
 g() { $SUDO -u "$OWNER" git -C "$ROOT" "$@"; }
@@ -144,9 +149,65 @@ refresh_studio() {
   STUDIO_SWAPPED=1
 }
 
+# --- analysis source refresh ---------------------------------------------------------
+analysis_sha() { cat "$1/COMMIT_SHA" 2>/dev/null || echo unknown; }
+ANALYSIS_SWAPPED=0
+refresh_analysis() {
+  local cur remote tmp
+  cur="$(analysis_sha "$ANALYSIS_SRC")"
+  if [ ! -d "$ANALYSIS_SRC" ] && [ ! -d "$ANALYSIS_NEXT" ]; then
+    remote="$($SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
+      timeout 60 git ls-remote "$ANALYSIS_REPO" refs/heads/main 2>/dev/null | cut -f1 || true)"
+    if [ -z "$remote" ]; then
+      echo "deploy: analysis: missing $ANALYSIS_SRC and $ANALYSIS_REPO not readable; clone the repo before enabling analysis" >&2
+      return 1
+    fi
+    tmp="$($SUDO -u "$OWNER" mktemp -d /tmp/analysis-src.XXXXXX)"
+    if ! $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
+        timeout 300 git clone --quiet --depth 1 --branch main "$ANALYSIS_REPO" "$tmp/repo"; then
+      $SUDO rm -rf "${tmp:?}"
+      echo "deploy: analysis: initial fetch of $ANALYSIS_REPO failed" >&2
+      return 1
+    fi
+    $SUDO -u "$OWNER" mkdir -p "$ANALYSIS_SRC"
+    $SUDO -u "$OWNER" sh -c 'git -C "$1/repo" archive HEAD | tar -x -C "$2" && git -C "$1/repo" rev-parse HEAD > "$2/COMMIT_SHA"' _ "$tmp" "$ANALYSIS_SRC"
+    $SUDO rm -rf "${tmp:?}"
+    log "analysis: seeded checkout from model-analysis-tools main ($(analysis_sha "$ANALYSIS_SRC" | cut -c1-12))"
+    return 0
+  fi
+  if [ ! -d "$ANALYSIS_NEXT" ]; then
+    remote="$($SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
+      timeout 60 git ls-remote "$ANALYSIS_REPO" refs/heads/main 2>/dev/null | cut -f1 || true)"
+    if [ -z "$remote" ]; then
+      log "analysis: $ANALYSIS_REPO not readable from the droplet; building current checkout (${cur:0:12})"
+      return 0
+    fi
+    if [ "$remote" = "$cur" ]; then
+      log "analysis: checkout already at model-analysis-tools main (${cur:0:12})"
+      return 0
+    fi
+    tmp="$($SUDO -u "$OWNER" mktemp -d /tmp/analysis-src.XXXXXX)"
+    if ! $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
+        timeout 300 git clone --quiet --depth 1 --branch main "$ANALYSIS_REPO" "$tmp/repo"; then
+      $SUDO rm -rf "${tmp:?}"
+      echo "deploy: analysis: fetch of $ANALYSIS_REPO failed" >&2
+      return 1
+    fi
+    $SUDO -u "$OWNER" mkdir "$ANALYSIS_NEXT"
+    $SUDO -u "$OWNER" sh -c 'git -C "$1/repo" archive HEAD | tar -x -C "$2" && git -C "$1/repo" rev-parse HEAD > "$2/COMMIT_SHA"' _ "$tmp" "$ANALYSIS_NEXT"
+    $SUDO rm -rf "${tmp:?}"
+  fi
+  [ -f "$ANALYSIS_NEXT/COMMIT_SHA" ] || { echo "deploy: analysis: $ANALYSIS_NEXT has no COMMIT_SHA; refusing" >&2; return 1; }
+  [ -f "$ANALYSIS_NEXT/Dockerfile" ] || { echo "deploy: analysis: $ANALYSIS_NEXT has no Dockerfile; refusing" >&2; return 1; }
+  log "analysis: source ${cur:0:12} -> $(analysis_sha "$ANALYSIS_NEXT" | cut -c1-12) (old tree kept at backends/model-analysis-tools.prev-$STAMP)"
+  $SUDO mv "$ANALYSIS_SRC" "$ANALYSIS_SRC.prev-$STAMP"
+  $SUDO mv "$ANALYSIS_NEXT" "$ANALYSIS_SRC"
+  ANALYSIS_SWAPPED=1
+}
+
 health() {
   local ok=0 c code
-  local checks=(botz.ai/ botz.ai/archive/index botz.ai/archive/latest studio.botz.ai/api/health today.zoto.io/api/health)
+  local checks=(botz.ai/ botz.ai/archive/index botz.ai/archive/latest studio.botz.ai/api/health analysis.botz.ai/health today.zoto.io/api/health)
   for _ in $(seq 1 30); do
     ok=1
     for c in "${checks[@]}"; do
@@ -175,6 +236,11 @@ rollback() {
     $SUDO cp -a "$STUDIO_SRC.prev-$STAMP" "$STUDIO_SRC"
     echo "deploy: studio source restored; failed tree kept at backends/grok-agent-studio.failed-$STAMP" >&2
   fi
+  if [ "$ANALYSIS_SWAPPED" = 1 ]; then
+    $SUDO mv "$ANALYSIS_SRC" "$ANALYSIS_SRC.failed-$STAMP"
+    $SUDO cp -a "$ANALYSIS_SRC.prev-$STAMP" "$ANALYSIS_SRC"
+    echo "deploy: analysis source restored; failed tree kept at backends/model-analysis-tools.failed-$STAMP" >&2
+  fi
   for s in "${SERVICES[@]}"; do
     $SUDO docker image inspect "zoto-sites-$s:rollback-$STAMP" >/dev/null 2>&1 && $SUDO docker tag "zoto-sites-$s:rollback-$STAMP" "zoto-sites-$s:latest"
   done
@@ -183,12 +249,13 @@ rollback() {
   exit 1
 }
 
+refresh_analysis || rollback
 refresh_studio || rollback
 
 # --- build (all services) then deploy ---------------------------------------------------
 log "building ${SERVICES[*]}"
 dc build "${SERVICES[@]}" || { echo "deploy: build failed; nothing was replaced" >&2; rollback; }
-for s in studio "${SIDECARS[@]}" today discord botz nginx; do
+for s in analysis studio "${SIDECARS[@]}" today discord botz nginx; do
   dc up -d --no-deps --no-build "$s" || rollback
 done
 # Health first: the nginx entrypoint copies TLS material on start, so config tests are only meaningful once it serves.
@@ -196,5 +263,5 @@ health || rollback
 $SUDO docker exec nginx nginx -t >/dev/null 2>&1 || { echo "deploy: nginx -t failed after start" >&2; rollback; }
 [ "$($SUDO docker inspect -f '{{.State.Restarting}}' "${SERVICES[@]}" "${SIDECARS[@]}" | sort -u)" = "false" ] || { echo "deploy: a container is restart-looping" >&2; rollback; }
 
-echo "$STAMP ${PREV} -> ${SHA} ok studio=$(studio_sha "$STUDIO_SRC")" | $SUDO tee -a "$LOG_DIR/receipts.log" >/dev/null
-log "deployed ${SHA:0:12} (studio $(studio_sha "$STUDIO_SRC" | cut -c1-12))"
+echo "$STAMP ${PREV} -> ${SHA} ok studio=$(studio_sha "$STUDIO_SRC") analysis=$(analysis_sha "$ANALYSIS_SRC")" | $SUDO tee -a "$LOG_DIR/receipts.log" >/dev/null
+log "deployed ${SHA:0:12} (studio $(studio_sha "$STUDIO_SRC" | cut -c1-12); analysis $(analysis_sha "$ANALYSIS_SRC" | cut -c1-12))"

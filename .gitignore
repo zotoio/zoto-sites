@@ -95,5 +95,8 @@ backends/otel/
 backends/grok-agent-studio/
 backends/studio/data/
 backends/studio/verify/
+# analysis.botz.ai: private source checkout and service state (see compose/projects/analysis.yml)
+backends/model-analysis-tools/
+backends/analysis/data/
 # d20.zoto.io: private source checkout (see compose/projects/d20-games.yml)
 backends/d20-games/

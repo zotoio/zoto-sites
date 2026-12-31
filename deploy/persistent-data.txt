@@ -13,12 +13,16 @@ backends/mcp/data
 # DATA — studio.botz.ai state (seeded demos/specs, simulated board, sessions, usage ledger).
 backends/studio/data
 
+# DATA — analysis.botz.ai (uploaded suites, results, OAuth client registrations).
+backends/analysis/data
+
 # CONFIG — secrets and service configuration (not file-count guarded by deploy-safe.sh).
 backends/botz.ai/.env
 backends/discord/.env
 backends/swarm/.env
 backends/mcp/.env
 backends/studio/.env
+backends/analysis/.env
 
 # DERIVED — optional origin TLS (sync-ssl.sh, Origin CA, etc.). Empty ssl/ is ok (self-signed at start). Never commit.
 ssl
@@ -31,6 +35,7 @@ ssl
 # studio-verify job hand-off (ephemeral: Studio deletes each job after its verdict; not DATA).
 ./backends/studio/verify
 ./backends/studio/data
+./backends/analysis/data
 ${SSL_CERT_DIR:-./ssl}
 ./compose/otel
 ./backends/otel

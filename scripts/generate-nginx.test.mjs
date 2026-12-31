@@ -61,6 +61,17 @@ test('botz.ai subdomain proxy resolves upstream lazily and swarm is never cached
   assert.match(conf, /proxy_hide_header Cache-Control;/);
 });
 
+test('analysis.botz.ai proxies to analysis with streamable MCP settings like mcp.botz.ai', () => {
+  const conf = fs.readFileSync(path.join(ROOT, 'nginx-conf/botz.ai-sub-analysis.conf'), 'utf8');
+  assert.match(conf, /server_name  analysis\.botz\.ai;/);
+  assert.match(conf, /set \$project_upstream "http:\/\/analysis:8780";/);
+  assert.match(conf, /include \/etc\/nginx\/botz-upstreams\/analysis\.conf\*;/);
+  assert.match(conf, /proxy_buffering off;/);
+  assert.match(conf, /proxy_read_timeout 900s;/);
+  assert.match(conf, /proxy_set_header X-Forwarded-Proto https;/);
+  assert.doesNotMatch(conf, /ssl_certificate/);
+});
+
 test('mcp.botz.ai proxies everything to botz-mcp unbuffered with forwarded headers and no-store', () => {
   const conf = fs.readFileSync(path.join(ROOT, 'nginx-conf/botz.ai-sub-mcp.conf'), 'utf8');
   assert.match(conf, /server_name  mcp\.botz\.ai;/);

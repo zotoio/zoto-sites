@@ -7,6 +7,8 @@ import { discoverTenant, publicDiscovery } from "../src/discovery.mjs";
 import { fetchGraphGroups, exchangeEntra } from "../src/providers/entra.mjs";
 import { assertDemoAllowed, loadConfig } from "../src/config.mjs";
 import { createAuthApp } from "../src/app.mjs";
+import { isSuperadmin } from "../src/policy.mjs";
+import { upsertUserFromClaims } from "../src/identity.mjs";
 
 test("PKCE S256 challenge matches the verifier", () => {
   const verifier = "a".repeat(43);
@@ -95,6 +97,46 @@ test("public discovery falls back to GitHub without naming an unknown domain or 
   assert.equal(unknownOrg.tenant, null);
   assert.equal(unknownOrg.provider, "github");
   assert.equal(unknownOrg.reason, "default");
+});
+
+test("superadmin allowlist matches GitHub identities only", () => {
+  const cfg = loadConfig({ demo: true, superadminLogins: "wyvern8", sessionSecret: "x".repeat(16), secretsKey: "11".repeat(32) });
+  const store = { users: {}, memberships: {}, grants: {} };
+  const tenant = { id: "zotoio", mapping: {} };
+  const oidc = upsertUserFromClaims(cfg, store, {
+    provider: "oidc",
+    subject: "wyvern8",
+    login: "wyvern8",
+    email: "wyvern8@idp.example",
+    display: "wyvern8",
+    groups: [],
+    teams: [],
+  }, tenant);
+  const entra = upsertUserFromClaims(cfg, store, {
+    provider: "entra",
+    subject: "wyvern8@acme.example",
+    login: "wyvern8",
+    email: "wyvern8@acme.example",
+    display: "wyvern8",
+    groups: [],
+    teams: [],
+  }, tenant);
+  const github = upsertUserFromClaims(cfg, store, {
+    provider: "github",
+    subject: "wyvern8",
+    login: "wyvern8",
+    email: "andrew@zoto.io",
+    display: "wyvern8",
+    groups: [],
+    teams: [],
+  }, tenant);
+  assert.equal(oidc.superadmin, false);
+  assert.equal(entra.superadmin, false);
+  assert.equal(github.superadmin, true);
+  assert.equal(isSuperadmin(cfg, oidc), false);
+  assert.equal(isSuperadmin(cfg, entra), false);
+  assert.equal(isSuperadmin(cfg, github), true);
+  assert.equal(isSuperadmin(cfg, { provider: "oidc", login: "wyvern8", superadmin: true }), false);
 });
 
 test("AUTH_DEMO is refused on the production auth origin", () => {

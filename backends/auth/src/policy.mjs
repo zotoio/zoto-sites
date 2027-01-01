@@ -1,5 +1,9 @@
+export function isGitHubIdentity(user) {
+  return Boolean(user && user.provider === "github");
+}
+
 export function isSuperadmin(cfg, user) {
-  if (!user) return false;
+  if (!isGitHubIdentity(user)) return false;
   if (user.superadmin) return true;
   return cfg.superadminLogins.includes(String(user.login || "").toLowerCase());
 }
@@ -27,7 +31,9 @@ export function providerAllowed(tenant, provider) {
 
 export function grantedSites(store, user, tenantId) {
   if (!user) return [];
-  if (user.superadmin) return ["analysis", "mcp", "swarm", "studio"];
+  if (isSuperadmin({ superadminLogins: [] }, user) || (isGitHubIdentity(user) && user.superadmin)) {
+    return ["analysis", "mcp", "swarm", "studio"];
+  }
   const key = `${user.id}:${tenantId || user.orgId || ""}`;
   const row = store.grants[key] || store.grants[user.id];
   return Array.isArray(row?.sites) ? row.sites : [];

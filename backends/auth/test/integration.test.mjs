@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { withApp, cookieJar, req, pkcePair } from "./helpers.mjs";
-import { loadStore, saveStore } from "../src/store.mjs";
-import { issueTenantCookie, TENANT_COOKIE } from "../src/cookies.mjs";
+import { loadStore, saveStore, storePath } from "../src/store.mjs";
+import { issueSessionCookie, issueTenantCookie, SESSION_COOKIE, TENANT_COOKIE } from "../src/cookies.mjs";
+import { encryptSecret, decryptSecret } from "../src/crypto.mjs";
 
 test("health is public", async () => {
   await withApp({}, async (ctx) => {
@@ -259,6 +261,234 @@ test("access request approval writes per-site grants", async () => {
   });
 });
 
+test("login rejects an unregistered redirect_uri", async () => {
+  await withApp({}, async (ctx) => {
+    const { challenge } = pkcePair();
+    const evil = await req(
+      ctx.origin,
+      `/login?provider=github&client_id=analysis&redirect_uri=${encodeURIComponent("https://evil.example/cb")}&code_challenge=${challenge}&code_challenge_method=S256&state=st&nonce=nn&continue=1`,
+    );
+    assert.equal(evil.status, 400);
+    const body = await evil.json();
+    assert.equal(body.error, "invalid_request");
+    assert.match(body.error_description, /redirect_uri/);
+
+    const allowed = await req(
+      ctx.origin,
+      `/login?provider=github&client_id=analysis&redirect_uri=${encodeURIComponent("https://analysis.botz.ai/auth/callback")}&code_challenge=${challenge}&code_challenge_method=S256&state=st&nonce=nn&continue=1`,
+    );
+    assert.equal(allowed.status, 302);
+    assert.match(allowed.headers.get("location") || "", /\/sso\/github\/callback/);
+  });
+});
+
+test("OIDC identity named like a superadmin login is not a superadmin", async () => {
+  const hold = { fetchImpl: async () => jsonResponse(404, {}) };
+  await withApp({
+    demo: false,
+    mockProviders: false,
+    fetchImpl: (...args) => hold.fetchImpl(...args),
+  }, async (ctx) => {
+    await req(ctx.origin, "/health");
+    const store = loadStore(ctx.dataDir);
+    store.tenants.zotoio.policy = { allowedProviders: ["github", "oidc"], orgAdminMayConfigure: true };
+    store.tenants.zotoio.activeProvider = "oidc";
+    store.tenants.zotoio.providers.oidc = {
+      tenantId: "https://issuer.test",
+      issuer: "https://issuer.test",
+      clientId: "oidc-client",
+      clientSecretEnc: encryptSecret(ctx.app.cfg.secretsKey, "oidc-secret"),
+    };
+    saveStore(ctx.dataDir, store);
+
+    let nonce = "";
+    hold.fetchImpl = async (url) => {
+      const href = String(url);
+      if (href.includes("/.well-known/openid-configuration")) {
+        return jsonResponse(200, {
+          authorization_endpoint: "https://issuer.test/authorize",
+          token_endpoint: "https://issuer.test/token",
+          userinfo_endpoint: "https://issuer.test/userinfo",
+        });
+      }
+      if (href.includes("/token")) {
+        const id = `h.${Buffer.from(JSON.stringify({ nonce, sub: "wyvern8", name: "wyvern8" })).toString("base64url")}.s`;
+        return jsonResponse(200, { access_token: "tok", id_token: id });
+      }
+      if (href.includes("/userinfo")) {
+        return jsonResponse(200, { sub: "wyvern8", name: "wyvern8" });
+      }
+      return jsonResponse(404, {});
+    };
+
+    const jar = cookieJar();
+    const start = await req(ctx.origin, "/login?org=zotoio&continue=1", { jar });
+    assert.equal(start.status, 302);
+    const loc = new URL(start.headers.get("location"));
+    nonce = loc.searchParams.get("nonce");
+    const state = loc.searchParams.get("state");
+    const callback = await req(ctx.origin, `/sso/oidc/callback?code=oidc-code&state=${state}`, { jar });
+    assert.equal(callback.status, 302);
+    const session = await req(ctx.origin, "/oauth/session", { jar });
+    assert.equal(session.status, 200);
+    const profile = await session.json();
+    assert.equal(profile.login, "wyvern8");
+    assert.equal(profile.provider, "oidc");
+    assert.equal(profile.superadmin, false);
+    const iam = await req(ctx.origin, "/iam", { jar });
+    assert.equal(iam.status, 403);
+  });
+});
+
+test("provider callback does not overwrite a concurrent store write", async () => {
+  const hold = { fetchImpl: async () => jsonResponse(404, {}, { get: () => null }) };
+  await withApp({
+    demo: false,
+    mockProviders: false,
+    githubClientId: "gh-id",
+    githubClientSecret: "gh-secret",
+    githubOauthBase: "https://github.test",
+    githubApiBase: "https://api.github.test",
+    fetchImpl: (...args) => hold.fetchImpl(...args),
+  }, async (ctx) => {
+    let release;
+    let started;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const startedP = new Promise((resolve) => {
+      started = resolve;
+    });
+    hold.fetchImpl = async (url) => {
+      const href = String(url);
+      if (href.includes("access_token")) {
+        started();
+        await gate;
+        return jsonResponse(200, { access_token: "tok" }, { get: () => null });
+      }
+      if (href.endsWith("/user")) {
+        return jsonResponse(200, { login: "octocat", email: "octo@example.com", name: "Octo", id: 1 }, { get: () => null });
+      }
+      if (href.includes("/user/emails") || href.includes("/user/teams")) {
+        return jsonResponse(200, [], { get: () => null });
+      }
+      return jsonResponse(404, {}, { get: () => null });
+    };
+
+    const jar = cookieJar();
+    const start = await req(ctx.origin, "/login?provider=github&continue=1", { jar });
+    assert.equal(start.status, 302);
+    const state = new URL(start.headers.get("location")).searchParams.get("state");
+    const callbackP = req(ctx.origin, `/sso/github/callback?code=gh-code&state=${state}`, { jar });
+    await startedP;
+    const deviceP = req(ctx.origin, "/cli/device", { method: "POST", body: { client_id: "botz-cli" } });
+    release();
+    const callback = await callbackP;
+    assert.equal(callback.status, 302);
+    const device = await deviceP;
+    assert.equal(device.status, 200);
+    const deviceBody = await device.json();
+    const store = loadStore(ctx.dataDir);
+    assert.ok(Object.values(store.sessions).some((row) => store.users[row.userId]?.login === "octocat"));
+    assert.ok(Object.values(store.device).some((row) => row.device === deviceBody.device_code));
+  });
+});
+
+test("wizard test sign-in uses draft credentials rather than installed ones", async () => {
+  const hold = { fetchImpl: async () => jsonResponse(404, {}) };
+  await withApp({
+    demo: false,
+    mockProviders: false,
+    entraLoginBase: "https://login.test",
+    graphBase: "https://graph.test",
+    fetchImpl: (...args) => hold.fetchImpl(...args),
+  }, async (ctx) => {
+    await req(ctx.origin, "/health");
+    seedGitHubAdmin(ctx);
+    const store = loadStore(ctx.dataDir);
+    store.tenants.zotoio.policy = { allowedProviders: ["github", "entra"], orgAdminMayConfigure: true };
+    store.tenants.zotoio.providers.entra = {
+      tenantId: "installed-tenant",
+      clientId: "installed-client",
+      clientSecretEnc: encryptSecret(ctx.app.cfg.secretsKey, "installed-secret"),
+    };
+    saveStore(ctx.dataDir, store);
+
+    const jar = adminJar(ctx);
+    await req(ctx.origin, "/identity/wizard", { method: "POST", jar, body: { step: "1", provider: "entra" } });
+    await req(ctx.origin, "/identity/wizard", {
+      method: "POST",
+      jar,
+      body: {
+        step: "3",
+        tenantId: "draft-tenant",
+        clientId: "draft-client",
+        clientSecret: "draft-secret",
+        domains: "zoto.io",
+      },
+    });
+
+    let nonce = "";
+    let sawDraft = false;
+    hold.fetchImpl = async (url, init = {}) => {
+      const href = String(url);
+      if (href.includes("/oauth2/v2.0/token")) {
+        const body = String(init.body || "");
+        assert.match(body, /client_id=draft-client/);
+        assert.match(body, /client_secret=draft-secret/);
+        assert.doesNotMatch(body, /installed-client|installed-secret/);
+        sawDraft = true;
+        const id = `h.${Buffer.from(JSON.stringify({ nonce })).toString("base64url")}.s`;
+        return jsonResponse(200, { access_token: "tok", id_token: id });
+      }
+      if (href.includes("/v1.0/me/memberOf")) return jsonResponse(200, { value: [] });
+      if (href.includes("/v1.0/me")) return jsonResponse(200, { userPrincipalName: "admin@zoto.io", displayName: "Admin", mail: "admin@zoto.io" });
+      return jsonResponse(404, {});
+    };
+
+    const start = await req(ctx.origin, "/identity/wizard", { method: "POST", jar, body: { step: "5" } });
+    assert.equal(start.status, 302);
+    const loc = new URL(start.headers.get("location"));
+    nonce = loc.searchParams.get("nonce");
+    const state = loc.searchParams.get("state");
+    assert.equal(loc.searchParams.get("client_id"), "draft-client");
+    const callback = await req(ctx.origin, `/sso/oidc/callback?code=entra-code&state=${state}`, { jar });
+    assert.equal(callback.status, 302);
+    assert.equal(sawDraft, true);
+    const next = loadStore(ctx.dataDir);
+    assert.equal(next.tenants.zotoio.lastTest.ok, true);
+    assert.equal(next.tenants.zotoio.lastTest.draft.clientId, "draft-client");
+  });
+});
+
+test("wizard draft client secret is encrypted at rest", async () => {
+  await withApp({}, async (ctx) => {
+    const jar = cookieJar();
+    await req(ctx.origin, "/login?demo=alex-admin", { jar });
+    await req(ctx.origin, "/identity/wizard", { method: "POST", jar, body: { step: "1", provider: "entra" } });
+    const secret = "wizard-plaintext-secret-value";
+    const saved = await req(ctx.origin, "/identity/wizard", {
+      method: "POST",
+      jar,
+      body: {
+        step: "3",
+        tenantId: "draft-tenant",
+        clientId: "draft-client",
+        clientSecret: secret,
+        domains: "acme-partner.example",
+      },
+    });
+    assert.equal(saved.status, 302);
+    const raw = readFileSync(storePath(ctx.dataDir), "utf8");
+    assert.equal(raw.includes(secret), false);
+    const store = loadStore(ctx.dataDir);
+    const wiz = store.wizard["acme-partner"];
+    assert.equal(wiz.clientSecret, undefined);
+    assert.ok(wiz.clientSecretEnc);
+    assert.equal(decryptSecret(ctx.app.cfg.secretsKey, wiz.clientSecretEnc), secret);
+  });
+});
+
 test("CLI loopback authorize issues a code after demo sign-in", async () => {
   await withApp({}, async (ctx) => {
     const jar = cookieJar();
@@ -277,3 +507,38 @@ test("CLI loopback authorize issues a code after demo sign-in", async () => {
     assert.ok(loc.searchParams.get("code"));
   });
 });
+
+function jsonResponse(status, body, headers = { get: () => null }) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    headers,
+  };
+}
+
+function seedGitHubAdmin(ctx) {
+  const store = loadStore(ctx.dataDir);
+  if (!store.tenants.zotoio) throw new Error("platform tenant missing");
+  const sid = "admin-session";
+  store.users["github:wyvern8"] = {
+    id: "github:wyvern8",
+    login: "wyvern8",
+    email: "andrew@zoto.io",
+    display: "wyvern8",
+    provider: "github",
+    superadmin: true,
+    orgId: "zotoio",
+  };
+  store.memberships["github:wyvern8:zotoio"] = { orgRole: "org_admin", projects: { "*": "admin" } };
+  store.sessions[sid] = { sid, userId: "github:wyvern8", tenantId: "zotoio", exp: Date.now() + 600_000 };
+  saveStore(ctx.dataDir, store);
+  ctx.adminSid = sid;
+}
+
+function adminJar(ctx) {
+  const jar = cookieJar();
+  jar.set(SESSION_COOKIE, issueSessionCookie(ctx.app.cfg, { sid: ctx.adminSid, userId: "github:wyvern8", tenantId: "zotoio", exp: Date.now() + 600_000 }));
+  jar.set(TENANT_COOKIE, issueTenantCookie(ctx.app.cfg, "zotoio"));
+  return jar;
+}

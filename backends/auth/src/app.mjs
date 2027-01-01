@@ -65,7 +65,7 @@ import { exchangeGitHub, githubAuthorizeUrl } from "./providers/github.mjs";
 import { entraAuthorizeUrl, exchangeEntra, loadOidcDiscovery } from "./providers/entra.mjs";
 import { exchangeOidc, oidcAuthorizeUrl } from "./providers/oidc.mjs";
 import { seedDemo, seedPlatform } from "./seed.mjs";
-import { loadStore, prune, saveStore } from "./store.mjs";
+import { loadStore, prune, saveStore, withStoreLock } from "./store.mjs";
 
 const PUBLIC_DIR = fileURLToPath(new URL("../public", import.meta.url));
 const REPO_SCREENSHOT_DIR = fileURLToPath(new URL("../../../docs/screenshots/auth", import.meta.url));
@@ -144,7 +144,7 @@ export function createAuthApp(overrides = {}) {
       return redirect(res, githubAuthorizeUrl(cfg, { state, challenge, nonce, redirectUri }), { "Set-Cookie": cookie });
     }
 
-    const providerCfg = decryptedProvider(tenant, provider);
+    const providerCfg = decryptedProvider(store, tenant, provider, { draft: Boolean(flow?.test) });
     if (!providerCfg) return html(res, 400, renderError("Provider credentials are not configured."));
     if (cfg.demo && overrides.mockProviders !== false) {
       return redirect(res, `/sso/oidc/callback?code=demo-${provider}&state=${state}`, { "Set-Cookie": cookie });
@@ -156,7 +156,18 @@ export function createAuthApp(overrides = {}) {
     return redirect(res, url, { "Set-Cookie": cookie });
   }
 
-  function decryptedProvider(tenant, provider) {
+  function decryptedProvider(store, tenant, provider, { draft = false } = {}) {
+    if (draft) {
+      const wiz = store.wizard?.[tenant.id] || {};
+      if (!wiz.clientId || !wiz.clientSecretEnc) return null;
+      return {
+        tenantId: wiz.tenantId,
+        issuer: wiz.tenantId,
+        clientId: wiz.clientId,
+        clientSecret: decryptSecret(cfg.secretsKey, wiz.clientSecretEnc),
+        discovery: wiz.discovery,
+      };
+    }
     const row = tenant.providers?.[provider];
     if (!row?.clientId || !row.clientSecretEnc) return null;
     return { ...row, clientSecret: decryptSecret(cfg.secretsKey, row.clientSecretEnc) };
@@ -186,10 +197,10 @@ export function createAuthApp(overrides = {}) {
     } else if (provider === "github") {
       claims = await exchangeGitHub(cfg, { code, verifier: saved.verifier, redirectUri, fetchImpl });
     } else if (provider === "entra") {
-      const p = decryptedProvider(tenant, "entra");
+      const p = decryptedProvider(store, tenant, "entra", { draft: Boolean(saved.flow?.test) });
       claims = p && (await exchangeEntra(cfg, p, { code, verifier: saved.verifier, redirectUri, nonce: saved.nonce, fetchImpl }));
     } else {
-      const p = decryptedProvider(tenant, "oidc");
+      const p = decryptedProvider(store, tenant, "oidc", { draft: Boolean(saved.flow?.test) });
       claims = p && (await exchangeOidc(p, { code, verifier: saved.verifier, redirectUri, nonce: saved.nonce, fetchImpl }));
     }
     if (!claims) {
@@ -199,12 +210,19 @@ export function createAuthApp(overrides = {}) {
 
     if (saved.flow?.test) {
       const mapped = mapRoles(claims, tenant.mapping);
+      const wiz = store.wizard?.[tenant.id] || {};
       tenant.lastTest = {
         ok: true,
         at: new Date().toISOString(),
         email: claims.email,
         groups: claims.groups,
         roles: `${mapped.orgRole} · ${JSON.stringify(mapped.projects)}`,
+        draft: {
+          provider: wiz.provider || provider,
+          tenantId: wiz.tenantId || "",
+          clientId: wiz.clientId || "",
+          clientSecretEnc: wiz.clientSecretEnc || "",
+        },
       };
       logAudit(store, claims.login, tenant.id, "provider.test", { ok: true });
       saveStore(cfg.dataDir, store);
@@ -220,6 +238,10 @@ export function createAuthApp(overrides = {}) {
 
     if (saved.flow?.cli) {
       const flow = saved.flow.cli;
+      if (!allowedCliRedirect(flow.redirectUri)) {
+        saveStore(cfg.dataDir, store);
+        return html(res, 400, renderError("redirect_uri not allowed"));
+      }
       const authCode = issueAuthCode(store, cfg, {
         clientId: flow.clientId,
         redirectUri: flow.redirectUri,
@@ -236,6 +258,10 @@ export function createAuthApp(overrides = {}) {
     }
     if (saved.flow?.oidc) {
       const flow = saved.flow.oidc;
+      if (!clientRedirectOk(store, flow.clientId, flow.redirectUri)) {
+        saveStore(cfg.dataDir, store);
+        return html(res, 400, renderError("redirect_uri not allowed"));
+      }
       const sites = grantedSites(store, user, tenant.id);
       if (flow.site && !sites.includes(flow.site) && !isSuperadmin(cfg, user)) {
         return redirect(res, "/access-requests", headers);
@@ -329,9 +355,11 @@ export function createAuthApp(overrides = {}) {
       if (cfg.demo && demoUser) {
         return demoLogin(res, store, demoUser);
       }
+      const request = Object.fromEntries(url.searchParams.entries());
+      const flowError = loginFlowError(store, request);
+      if (flowError) return send(res, 400, { error: "invalid_request", error_description: flowError });
       const discovery = discoverTenant(store, { email, org });
       const visible = email || org ? publicDiscovery(store, { email, org }) : { matched: false, tenant: null, provider: "github" };
-      const request = Object.fromEntries(url.searchParams.entries());
       if (url.searchParams.get("lookup") && !url.searchParams.get("continue") && !url.searchParams.get("provider")) {
         return html(res, 200, renderSignIn({
           discovery: visible,
@@ -740,7 +768,13 @@ export function createAuthApp(overrides = {}) {
       wiz.tenantId = body.tenantId;
       wiz.clientId = body.clientId;
       wiz.domains = String(body.domains || "").split(",").map((s) => s.trim()).filter(Boolean);
-      if (body.clientSecret) wiz.clientSecret = body.clientSecret;
+      delete wiz.clientSecret;
+      if (body.clientSecret) {
+        wiz.clientSecretEnc = encryptSecret(cfg.secretsKey, body.clientSecret);
+      } else if (!wiz.clientSecretEnc) {
+        const installed = tenant.providers?.[wiz.provider || "entra"]?.clientSecretEnc;
+        if (installed) wiz.clientSecretEnc = installed;
+      }
       if (wiz.provider === "oidc" && wiz.tenantId) {
         wiz.discovery = await loadOidcDiscovery(wiz.tenantId, fetchImpl);
       }
@@ -767,7 +801,14 @@ export function createAuthApp(overrides = {}) {
       if (cfg.demo) {
         const claims = demoClaims(wiz.provider || "entra", tenant);
         const mapped = mapRoles(claims, tenant.mapping);
-        tenant.lastTest = { ok: true, at: new Date().toISOString(), email: claims.email, groups: claims.groups, roles: mapped.orgRole };
+        tenant.lastTest = {
+          ok: true,
+          at: new Date().toISOString(),
+          email: claims.email,
+          groups: claims.groups,
+          roles: mapped.orgRole,
+          draft: draftFingerprint(wiz),
+        };
         logAudit(store, ctxUser.user.login, tenant.id, "provider.test", { demo: true });
         saveStore(cfg.dataDir, store);
         return redirect(res, "/identity/wizard?step=5");
@@ -779,18 +820,23 @@ export function createAuthApp(overrides = {}) {
       const provider = wiz.provider || "entra";
       if (!providerAllowed(tenant, provider)) return html(res, 403, renderError("Provider not allowed", pageCtx));
       if (wiz.clientSecret) {
+        wiz.clientSecretEnc = encryptSecret(cfg.secretsKey, wiz.clientSecret);
+        delete wiz.clientSecret;
+      }
+      if (wiz.clientSecretEnc) {
         tenant.providers[provider] = {
           tenantId: wiz.tenantId,
           issuer: wiz.tenantId,
           clientId: wiz.clientId,
-          clientSecretEnc: encryptSecret(cfg.secretsKey, wiz.clientSecret),
+          clientSecretEnc: wiz.clientSecretEnc,
           rotatedAt: new Date().toISOString(),
         };
-        delete wiz.clientSecret;
       }
       if (wiz.domains) tenant.discoveryDomains = wiz.domains;
       if (body.enable === "1") {
-        if (!tenant.lastTest?.ok) return html(res, 400, renderError("Run a successful test sign-in before enabling.", pageCtx));
+        if (!tenant.lastTest?.ok || !draftMatchesTest(tenant.lastTest, wiz)) {
+          return html(res, 400, renderError("Run a successful test sign-in for these credentials before enabling.", pageCtx));
+        }
         tenant.activeProvider = provider;
         logAudit(store, ctxUser.user.login, tenant.id, "provider.enable", { provider });
       } else {
@@ -826,13 +872,41 @@ export function createAuthApp(overrides = {}) {
   }
 
   const server = createServer((req, res) => {
-    handle(req, res).catch((err) => {
+    withStoreLock(cfg.dataDir, () => handle(req, res)).catch((err) => {
       console.error("auth error", err.message);
       send(res, err.status || 500, { error: "server_error" });
     });
   });
 
   return { cfg, server, jwtKey, handle };
+}
+
+function loginFlowError(store, request) {
+  if (!request.client_id && !request.redirect_uri && !request.code_challenge) return "";
+  if (request.code_challenge_method !== "S256" || !request.code_challenge || !request.state || !request.nonce) {
+    return "PKCE S256, state and nonce required";
+  }
+  if (!clientRedirectOk(store, request.client_id, request.redirect_uri)) return "redirect_uri not allowed";
+  return "";
+}
+
+function draftFingerprint(wiz) {
+  return {
+    provider: wiz.provider || "",
+    tenantId: wiz.tenantId || "",
+    clientId: wiz.clientId || "",
+    clientSecretEnc: wiz.clientSecretEnc || "",
+  };
+}
+
+function draftMatchesTest(lastTest, wiz) {
+  const draft = lastTest?.draft;
+  if (!draft) return false;
+  const current = draftFingerprint(wiz);
+  return draft.provider === current.provider
+    && draft.tenantId === current.tenantId
+    && draft.clientId === current.clientId
+    && draft.clientSecretEnc === current.clientSecretEnc;
 }
 
 function bearer(req) {

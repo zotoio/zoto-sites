@@ -13,7 +13,10 @@ export function upsertUserFromClaims(cfg, store, claims, tenant) {
   const id = userIdFor(claims);
   const existing = store.users[id] || {};
   const mapped = mapRoles(claims, tenant.mapping);
-  const superadmin = cfg.superadminLogins.includes(String(claims.login || "").toLowerCase()) || Boolean(existing.superadmin);
+  const githubIdentity = claims.provider === "github";
+  const superadmin = githubIdentity && (
+    cfg.superadminLogins.includes(String(claims.login || "").toLowerCase()) || Boolean(existing.superadmin)
+  );
   store.users[id] = {
     ...existing,
     id,

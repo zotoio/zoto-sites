@@ -10,17 +10,18 @@ function esc(value) {
     .replace(/"/g, "&quot;");
 }
 
-function layout({ title, body, user, store, tenantId, active, demo }) {
+function layout({ title, body, user, store, tenantId, active, demo, cfg }) {
   const tenant = store?.tenants?.[tenantId] || {};
   const sites = user && store ? grantedSites(store, user, tenantId) : [];
+  const superadmin = Boolean(user && isSuperadmin(cfg || { superadminLogins: [] }, user));
   const nav = [];
   if (user) {
     nav.push(["Dashboard", "/dashboard", "dashboard"]);
     nav.push(["Access requests", "/access-requests", "access"]);
-    if (isSuperadmin({ superadminLogins: [] }, user) || user.superadmin) {
+    if (superadmin) {
       nav.push(["IAM & Tenancy", "/iam", "iam"]);
     }
-    if (user.superadmin || isOrgAdmin(store, user, tenantId)) {
+    if (superadmin || isOrgAdmin(store, user, tenantId)) {
       nav.push(["Identity provider", "/identity", "identity"]);
     }
     nav.push(["Audit log", "/audit", "audit"]);
@@ -33,7 +34,7 @@ function layout({ title, body, user, store, tenantId, active, demo }) {
           <span class="zs-pill">Sites (${sites.length}/4)</span>
           <span class="muted">Org: ${esc(tenant.name || tenantId)}</span>
           <span style="flex:1"></span>
-          <span class="zs-pill">${esc(user.display || user.login)} · ${user.superadmin ? "Superadmin" : isOrgAdmin(store, user, tenantId) ? "Org Admin" : "Member"}</span>
+          <span class="zs-pill">${esc(user.display || user.login)} · ${superadmin ? "Superadmin" : isOrgAdmin(store, user, tenantId) ? "Org Admin" : "Member"}</span>
           <div class="top-user">
             <button type="button" data-zs-user-trigger aria-controls="user-menu" aria-expanded="false">${esc(user.login)}</button>
             <div id="user-menu" data-zs-user-menu hidden>
@@ -283,9 +284,10 @@ export function renderWizard(ctx, step) {
 }
 
 export function renderAccess(ctx) {
+  const superadmin = isSuperadmin(ctx.cfg || { superadminLogins: [] }, ctx.user);
   const rows = ctx.store.accessRequests.map((r) => `<tr>
     <td>${esc(r.login)}</td><td>${esc(r.email)}</td><td>${esc(r.orgId)}</td><td>${esc((r.sites || []).join(", "))}</td><td>${esc(r.status)}</td>
-    <td>${r.status === "pending" && (ctx.user.superadmin) ? `<form method="post" action="/access-requests/decide" class="row">
+    <td>${r.status === "pending" && superadmin ? `<form method="post" action="/access-requests/decide" class="row">
       <input type="hidden" name="id" value="${esc(r.id)}"/>
       ${SITES.map((s) => `<label><input type="checkbox" name="${s}" ${(r.sites || []).includes(s) ? "checked" : ""}/> ${s}</label>`).join("")}
       <button class="primary" name="decision" value="approve">Approve</button>
@@ -296,7 +298,7 @@ export function renderAccess(ctx) {
     title: "Access requests",
     active: "access",
     body: `<div class="page-head"><div><h1>Access requests</h1><div class="muted">Approve and tick which sites the user or org receives.</div></div></div>
-      ${!ctx.user.superadmin ? `<form class="card" method="post" action="/access-requests">
+      ${!superadmin ? `<form class="card" method="post" action="/access-requests">
         <label>Sites requested ${SITES.map((s) => `<label><input type="checkbox" name="${s}"/> ${s}</label>`).join("")}</label>
         <label>Note<textarea name="note"></textarea></label>
         <button class="primary">Submit request</button></form>` : ""}

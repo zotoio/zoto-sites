@@ -48,6 +48,22 @@ export function withStore(dataDir, fn) {
   return result;
 }
 
+const storeLocks = new Map();
+
+/** Serialize store access so a stale in-memory snapshot cannot overwrite a later write. */
+export function withStoreLock(dataDir, fn) {
+  const previous = storeLocks.get(dataDir) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  storeLocks.set(dataDir, previous.then(() => current, () => current));
+  return previous.then(fn, fn).finally(() => {
+    release();
+    if (storeLocks.get(dataDir) === current) storeLocks.delete(dataDir);
+  });
+}
+
 export function audit(store, event) {
   store.audit.unshift({
     id: randomToken(8),

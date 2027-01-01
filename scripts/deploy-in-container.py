@@ -237,8 +237,9 @@ def docker_cmd(args):
     return sudo_prefix() + ["docker"] + args
 
 
-def docker_exec(container: str, script: str, *, input: bytes | None = None):
-    return run(docker_cmd(["exec", "-i", container, "sh", "-s"]), input=(input or b"") + (b"\n" if input else b""))
+def docker_exec(container: str, script: str):
+    body = script if script.endswith("\n") else script + "\n"
+    return run(docker_cmd(["exec", "-i", container, "sh", "-s"]), input=body.encode())
 
 
 def inspect_container(container: str):
@@ -251,40 +252,34 @@ def container_running(container: str) -> bool:
     return r.returncode == 0 and out(r) == "true"
 
 
+def container_mount_destinations(container: str) -> set[str]:
+    info = inspect_container(container)
+    dests = {m["Destination"] for m in info.get("Mounts", [])}
+    dests.update((info["HostConfig"].get("Tmpfs") or {}).keys())
+    return dests
+
+
+def assert_paths_not_mounted(container: str, abs_paths: list[str]):
+    """Reject only when a concrete deploy target lies on a bind mount or volume."""
+    mounts = sorted(container_mount_destinations(container))
+    for raw in abs_paths:
+        path = raw if raw.startswith("/") else "/" + raw.lstrip("/")
+        for m in mounts:
+            if m == "/":
+                continue
+            if overlaps(path, m):
+                raise RuntimeError(
+                    f"stop: deploy target {path} overlaps mounted path {m}; "
+                    "manual image rebuild needs Andrew's approval"
+                )
+
+
 def check_mounts(container: str, app_dir: str):
     info = inspect_container(container)
     if not info["State"]["Running"]:
         raise RuntimeError(f"{container} is not running")
-    if info["HostConfig"].get("ReadonlyRootfs"):
-        # nginx/botz may not be readonly; studio is — deploy only into unmounted app paths
-        pass
-    mounts = [m["Destination"] for m in info.get("Mounts", [])]
-    mounts += list((info["HostConfig"].get("Tmpfs") or {}).keys())
-    q = shlex.quote
-    paths = run(
-        docker_cmd(
-            [
-                "exec",
-                container,
-                "sh",
-                "-c",
-                f"readlink -f {q(app_dir)} {q('/tmp')}; awk '$2 != \"/\" {{print $2}}' /proc/mounts",
-            ]
-        )
-    )
-    lines = out(paths).splitlines()
-    resolved_app = lines[0] if lines else app_dir
-    resolved_tmp = lines[1] if len(lines) > 1 else "/tmp"
-    mounts += lines[2:] if len(lines) > 2 else []
-    for m in sorted(set(mounts)):
-        if m == "/":
-            continue
-        for p in {app_dir, resolved_app, "/tmp", resolved_tmp}:
-            if overlaps(m, p):
-                raise RuntimeError(
-                    f"stop: container path {p} overlaps mounted path {m}; "
-                    "cannot deploy into a bind mount or volume — manual image rebuild needs Andrew's approval"
-                )
+    mounts = sorted(container_mount_destinations(container))
+    print("mounts:", ", ".join(mounts) or "none")
     return info
 
 
@@ -536,7 +531,17 @@ def deploy_one(service: str, new_sha: str, *, dry_run: bool = False):
     for dest, gp in pairs:
         print(f"  {gp} -> {dest}")
 
-    verify_no_symlinks(primary, app, rel_files + ["COMMIT_SHA"])
+    marker_abs = commit_marker_path(service, app)
+    marker_rel = marker_abs.lstrip("/")
+    deploy_abs = []
+    for dest_rel, _gp in pairs:
+        if service == "nginx":
+            deploy_abs.append("/" + dest_rel.lstrip("/"))
+        else:
+            deploy_abs.append(f"{app.rstrip('/')}/{dest_rel}")
+    deploy_abs.append(marker_abs)
+    assert_paths_not_mounted(primary, deploy_abs)
+    verify_no_symlinks(primary, app, rel_files + [marker_rel])
 
     if dry_run:
         print("dry run: nothing changed")
@@ -559,7 +564,10 @@ def deploy_one(service: str, new_sha: str, *, dry_run: bool = False):
             ti.mtime = int(time.time())
             t.addfile(ti, io.BytesIO(data))
             hashes[dest_rel] = hashlib.sha256(data).hexdigest()
-        marker_name = commit_marker_path(service, app).lstrip("/")
+        if service == "nginx":
+            marker_name = marker_abs.lstrip("/")
+        else:
+            marker_name = "COMMIT_SHA"
         data = (new_sha + "\n").encode()
         ti = tarfile.TarInfo(marker_name)
         ti.size = len(data)
@@ -600,7 +608,9 @@ def deploy_one(service: str, new_sha: str, *, dry_run: bool = False):
         run(["mkdir", "-p", stage])
         run(["tar", "-xf", str(archive), "-C", stage, "--no-same-owner"])
         if service == "nginx":
-            for dest_rel, _gp in pairs:
+            marker_src = Path(stage) / marker_name
+            all_names = {p for p, _ in pairs} | {marker_name}
+            for dest_rel in all_names:
                 src = Path(stage) / dest_rel
                 if not src.is_file():
                     continue
@@ -656,6 +666,7 @@ def rollback(service: str, bid: str):
     app = svc["app_dir"].rstrip("/")
     base = f"/tmp/{bid}"
     check_mounts(container, app)
+    q = shlex.quote
     r = run(
         docker_cmd(
             [
@@ -663,15 +674,29 @@ def rollback(service: str, bid: str):
                 container,
                 "sh",
                 "-c",
-                f"test -f {shlex.quote(base + '.tgz')} || exit 1; cat {shlex.quote(base + '.added')}",
+                f"test -f {q(base + '.tgz')} && test -f {q(base + '.added')}",
             ]
         ),
         check=False,
     )
-    added = [x for x in out(r).splitlines() if x] if r.returncode == 0 else []
-    verify_no_symlinks(container, app, added + ["COMMIT_SHA"])
-    cmds = ["set -eu", f"tar -xzf {shlex.quote(base + '.tgz')} -C {shlex.quote(app)}"]
-    docker_exec(container, "\n".join(cmds) + "\n")
+    if r.returncode:
+        raise RuntimeError("backup artifacts missing for rollback")
+    added_r = run(docker_cmd(["exec", container, "cat", f"{base}.added"]), check=False)
+    added = [x for x in out(added_r).splitlines() if x] if added_r.returncode == 0 else []
+    marker_rel = commit_marker_path(service, app).lstrip("/")
+    verify_no_symlinks(container, app, added + [marker_rel])
+    remove_added = []
+    for f in added:
+        if service == "nginx":
+            p = "/" + f.lstrip("/")
+        else:
+            p = f"{app}/{f}"
+        remove_added.append(f"rm -rf {q(p)}")
+    if service == "nginx":
+        extract = f"tar -xzf {q(base + '.tgz')} -C /"
+    else:
+        extract = f"tar -xzf {q(base + '.tgz')} -C {q(app)}"
+    docker_exec(container, "\n".join(["set -eu", *remove_added, extract]))
     nginx_reload = bool(svc.get("reload_nginx"))
     restart_service(container, nginx_reload=nginx_reload)
     ok = wait_health(service)

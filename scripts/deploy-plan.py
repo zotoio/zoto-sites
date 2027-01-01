@@ -5,15 +5,19 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = Path(__file__).resolve().parent / "deploy-service-manifest"
+
+
+def repo_root() -> Path:
+    return Path(os.environ.get("DEPLOY_ROOT", Path(__file__).resolve().parent.parent))
 
 
 def git_diff_names(old: str, new: str) -> list[str]:
     r = subprocess.run(
-        ["git", "-C", str(ROOT), "diff", "--name-only", old, new],
+        ["git", "-C", str(repo_root()), "diff", "--name-only", old, new],
         capture_output=True,
         text=True,
         check=True,

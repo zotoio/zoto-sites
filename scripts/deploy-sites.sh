@@ -93,8 +93,12 @@ clear_untracked_overwrites() {
     fi
   done < <(g diff -z --name-only --diff-filter=A HEAD "$SHA")
 }
-log "checking untracked paths that ${SHA:0:12} will write"
-clear_untracked_overwrites
+if [[ $DRY_RUN -eq 0 ]]; then
+  log "checking untracked paths that ${SHA:0:12} will write"
+  clear_untracked_overwrites
+else
+  log "dry-run: skipping untracked file moves"
+fi
 
 if [[ $DRY_RUN -eq 1 ]]; then
   log "dry-run: would fast-forward to ${SHA:0:12} (skipping git merge)"
@@ -184,15 +188,23 @@ sync_external_repo() {
 
 # Services touched by this zoto-sites revision
 PLAN=()
-if mapfile -t PLAN < <(python3 "$SCRIPTS_DIR/deploy-plan.py" "$PREV" "$SHA" 2>/dev/null); then
-  :
-else
-  rc=$?
+PLAN_ERR="$(mktemp)"
+set +e
+DEPLOY_ROOT="$ROOT" python3 "$SCRIPTS_DIR/deploy-plan.py" "$PREV" "$SHA" 2>"$PLAN_ERR" | mapfile -t PLAN
+rc=${PIPESTATUS[0]}
+set -e
+if [ "$rc" -ne 0 ]; then
+  cat "$PLAN_ERR" >&2 || true
   if [ "$rc" -eq 10 ]; then
     needs_manual_rebuild "deploy-plan reported blocked paths"
   fi
+  echo "deploy: deploy-plan.py failed (exit $rc)" >&2
   exit "$rc"
 fi
+if [ -s "$PLAN_ERR" ]; then
+  cat "$PLAN_ERR" >&2
+fi
+rm -f "$PLAN_ERR"
 
 PURGE_NGINX=0
 for s in "${PLAN[@]}"; do

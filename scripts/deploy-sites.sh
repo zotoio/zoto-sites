@@ -121,12 +121,13 @@ else
   CUR_HEAD="$(g rev-parse HEAD)"
   if [ "$CUR_HEAD" = "$SHA" ]; then
     log "checkout already at ${SHA:0:12}"
-  elif ! g merge --ff-only --quiet "$SHA"; then
+  elif ! g merge --ff-only --quiet "$SHA" 2>/dev/null; then
     restore_untracked_overwrites
     echo "deploy: fast-forward ${CUR_HEAD:0:12} -> ${SHA:0:12} failed" >&2
     g status --short --untracked-files=no >&2 || true
     exit 7
   fi
+  log "checkout at $(g rev-parse --short HEAD) after merge"
 fi
 
 if [ "$(mounts)" != "$MOUNTS_BEFORE" ]; then

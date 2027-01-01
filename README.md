@@ -116,7 +116,7 @@ yarn start:zoto:dev     # zoto.io local stack (if configured)
 | `analysis.botz.ai` | `analysis` | `backends/model-analysis-tools` | `backends/analysis/.env` |
 | `auth.botz.ai` | `auth` | `backends/auth` | `backends/auth/.env` |
 
-See `compose/projects/README.md` and `docs/DEPLOYMENT.md` for deploy paths (`deploy-sites.sh` vs `deploy-backend.sh`).
+See `compose/projects/README.md` and `docs/DEPLOYMENT.md` for deploy paths (`deploy-sites.sh` in-container sync vs `deploy-backend.sh` blue/green). Production merges never rebuild Docker images on the droplet.
 
 ## CI
 

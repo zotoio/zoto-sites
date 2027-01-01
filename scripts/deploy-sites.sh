@@ -1,41 +1,35 @@
 #!/usr/bin/env bash
-# Pipeline deploy for the zoto-sites stack: exact commit, build first, then deploy, health-checked, auto-rollback.
-# Usage (on the droplet, as the SSH deploy user with sudo): scripts/deploy-sites.sh <full-commit-sha>
+# Pipeline deploy for the zoto-sites stack: exact commit, in-container file sync only.
+# Never runs docker build, compose build, or compose up --build (no container recreate).
 #
-# Every deploy builds and then recreates every service whose source this deploy owns:
-#   botz, nginx, today, discord, auth (sources in this repo), studio (backends/grok-agent-studio),
-#   and analysis (backends/model-analysis-tools).
-# botz-mcp and swarm are not touched: they have their own blue/green deploy (scripts/deploy-backend.sh).
+# Usage (on the droplet): scripts/deploy-sites.sh [--dry-run] <full-commit-sha>
 #
-# Studio source: before building, the checkout at backends/grok-agent-studio is refreshed to the latest
-# zotoio/grok-agent-studio main when a newer commit is available, either
-#   1. staged by the operator as backends/grok-agent-studio.next (a `git archive` extract with COMMIT_SHA), or
-#   2. fetched by the droplet from $STUDIO_REPO (default git@github.com:zotoio/grok-agent-studio.git) when the
-#      checkout owner has read access.
-# Otherwise the current checkout is rebuilt as is. A refreshed tree replaces the live one only after the
-# old tree is moved to backends/grok-agent-studio.prev-<ts>; existing .prev copies are never touched.
+# For each service whose source changed: backup in-container app files, docker cp updates,
+# write COMMIT_SHA, restart or nginx reload, health-check, rollback backup on failure.
 #
-# A failed build fails the deploy before any container is replaced. After `up`, every service is health-checked;
-# any failure rolls back code, studio source and images.
-#
-# Data safety: never touches backends/botz.ai/cache (images, article JSON), usage, backends/studio/.env,
-# backends/studio/data, backends/analysis/.env, backends/analysis/data, backends/auth/.env,
-# backends/auth/data or /etc/botz/secrets. No git clean/reset
-# --hard, no compose down, no volume removal, no rsync. Rollback restores only code images, nginx config,
-# the studio/analysis source trees and the git ref.
+# botz-mcp and swarm deploy separately (scripts/deploy-backend.sh).
 set -euo pipefail
 
-SHA="${1:?usage: deploy-sites.sh <commit-sha>}"
+DRY_RUN=0
+if [[ "${1:-}" == "--dry-run" ]]; then
+  DRY_RUN=1
+  shift
+fi
+
+SHA="${1:?usage: deploy-sites.sh [--dry-run] <commit-sha>}"
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "deploy: expected a full 40-char commit sha" >&2; exit 2; }
 
-ROOT="${DEPLOY_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+SCRIPTS_DIR="${DEPLOY_SCRIPTS_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+ROOT="${DEPLOY_ROOT:-$(cd "$SCRIPTS_DIR/.." && pwd)}"
 OWNER="$(stat -c %U "$ROOT")"
 LOCK=/var/lock/zoto-sites-deploy.lock
 LOG_DIR=/var/log/zoto-sites-deploy
 SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
+export DEPLOY_ROOT="$ROOT"
+export DEPLOY_SUDO="${SUDO}"
+export DEPLOY_OLD_SHA=""
+
 SERVICES=(botz nginx today discord studio analysis auth)
-# Run from the studio image (no build of their own): the isolated test verifier.
-SIDECARS=(studio-verify)
 STUDIO_SRC="$ROOT/backends/grok-agent-studio"
 STUDIO_NEXT="$STUDIO_SRC.next"
 STUDIO_REPO="${STUDIO_REPO:-git@github.com:zotoio/grok-agent-studio.git}"
@@ -49,6 +43,15 @@ g() { $SUDO -u "$OWNER" git -C "$ROOT" "$@"; }
 source "$ROOT/scripts/compose-stack.sh"
 dc() { zoto_compose_init "$ROOT"; (cd "$ROOT" && $SUDO docker compose -p zoto-sites "${COMPOSE_FILE_ARGS[@]}" "$@"); }
 
+in_container() {
+  local svc=$1 commit=$2
+  local extra=()
+  [[ $DRY_RUN -eq 1 ]] && extra+=(--dry-run)
+  export DEPLOY_OLD_SHA="${PREV:-}"
+  DEPLOY_ROOT="$ROOT" DEPLOY_SUDO="$SUDO" DEPLOY_OLD_SHA="$PREV" \
+    python3 "$SCRIPTS_DIR/deploy-in-container.py" "${extra[@]}" "$svc" "$commit"
+}
+
 $SUDO touch "$LOCK"; $SUDO chmod 666 "$LOCK"
 exec 9>"$LOCK"
 flock -w 600 9 || { echo "deploy: another deploy holds the lock" >&2; exit 3; }
@@ -56,21 +59,24 @@ flock -w 600 9 || { echo "deploy: another deploy holds the lock" >&2; exit 3; }
 $SUDO mkdir -p "$LOG_DIR"
 PREV="$(g rev-parse HEAD)"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-log "${PREV:0:12} -> ${SHA:0:12} ($STAMP)"
+log "${PREV:0:12} -> ${SHA:0:12} ($STAMP) in-container deploy (dry_run=$DRY_RUN)"
 
-[ -z "$(g status --porcelain --untracked-files=no)" ] || { echo "deploy: checkout has local edits to tracked files; refusing" >&2; g status --short --untracked-files=no >&2; exit 4; }
+[ -z "$(g status --porcelain --untracked-files=no)" ] || {
+  echo "deploy: checkout has local edits to tracked files; refusing" >&2
+  g status --short --untracked-files=no >&2
+  exit 4
+}
 
-mounts() { dc config --format json | python3 -c 'import sys,json;d=json.load(sys.stdin)["services"];print(json.dumps({s:d.get(s,{}).get("volumes",[]) for s in sys.argv[1:]},sort_keys=True))' "${SERVICES[@]}" "${SIDECARS[@]}"; }
+mounts() {
+  dc config --format json | python3 -c 'import sys,json;d=json.load(sys.stdin)["services"];print(json.dumps({s:d.get(s,{}).get("volumes",[]) for s in sys.argv[1:]},sort_keys=True))' "${SERVICES[@]}"
+}
 MOUNTS_BEFORE="$(mounts)"
 
 g fetch --quiet origin main
 g merge-base --is-ancestor "$SHA" origin/main || { echo "deploy: $SHA is not on origin/main" >&2; exit 5; }
 
-# A hand-copied file on the droplet can sit untracked at a path the incoming commit now tracks.
-# git merge --ff-only refuses to overwrite those files. Move them aside, keep a copy, then merge.
 UNTRACKED_BACKUP="/tmp/zoto-sites-untracked-overwrite-$STAMP"
 restore_untracked_overwrites() {
-  local f
   [ -d "$UNTRACKED_BACKUP" ] || return 0
   while IFS= read -r -d '' f; do
     $SUDO -u "$OWNER" mkdir -p "$ROOT/$(dirname "$f")"
@@ -78,133 +84,59 @@ restore_untracked_overwrites() {
   done < <($SUDO -u "$OWNER" find "$UNTRACKED_BACKUP" -type f -printf '%P\0')
 }
 clear_untracked_overwrites() {
-  local f
-  # Only paths the incoming commit adds. Do not run ls-files --others: on the
-  # droplet that listing itself stalled the 5d5bdda deploy for 37 minutes,
-  # before the merge, because the checkout does not yet ignore backends/d20-games.
   while IFS= read -r -d '' f; do
     [ -n "$f" ] || continue
     if [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; then
       $SUDO -u "$OWNER" mkdir -p "$UNTRACKED_BACKUP/$(dirname "$f")"
       $SUDO -u "$OWNER" mv "$ROOT/$f" "$UNTRACKED_BACKUP/$f"
-      if [ -f "$UNTRACKED_BACKUP/$f" ] && [ "$($SUDO -u "$OWNER" git hash-object "$UNTRACKED_BACKUP/$f")" = "$(g rev-parse "${SHA}:${f}")" ]; then
-        log "moved identical untracked $f aside so the committed file can be checked out"
-      else
-        log "moved differing untracked $f to $UNTRACKED_BACKUP/$f so the committed file can be checked out"
-      fi
+      log "moved untracked $f aside for checkout"
     fi
   done < <(g diff -z --name-only --diff-filter=A HEAD "$SHA")
 }
-log "checking untracked paths that ${SHA:0:12} will write"
-clear_untracked_overwrites
-if ! g merge --ff-only --quiet "$SHA"; then
-  restore_untracked_overwrites
-  echo "deploy: fast-forward to ${SHA:0:12} failed" >&2
-  exit 7
+if [[ $DRY_RUN -eq 0 ]]; then
+  log "checking untracked paths that ${SHA:0:12} will write"
+  clear_untracked_overwrites
+else
+  log "dry-run: skipping untracked file moves"
+fi
+
+if [[ $DRY_RUN -eq 1 ]]; then
+  log "dry-run: would fast-forward to ${SHA:0:12} (skipping git merge)"
+else
+  if ! g merge --ff-only --quiet "$SHA"; then
+    restore_untracked_overwrites
+    echo "deploy: fast-forward to ${SHA:0:12} failed" >&2
+    exit 7
+  fi
 fi
 
 if [ "$(mounts)" != "$MOUNTS_BEFORE" ]; then
-  echo "deploy: service volume config changed; refusing automated deploy" >&2
-  g reset --quiet --keep "$PREV"
-  restore_untracked_overwrites
+  echo "deploy: service volume config changed; refusing (manual image rebuild needs Andrew's approval)" >&2
+  if [[ $DRY_RUN -eq 0 ]]; then
+    g reset --quiet --keep "$PREV"
+    restore_untracked_overwrites
+  fi
   exit 6
 fi
 
-for s in "${SERVICES[@]}"; do
-  id="$($SUDO docker inspect -f '{{.Image}}' "$s" 2>/dev/null || true)"
-  [ -n "$id" ] && $SUDO docker tag "$id" "zoto-sites-$s:rollback-$STAMP"
-done
-
-# --- studio source refresh -----------------------------------------------------------
-studio_sha() { cat "$1/COMMIT_SHA" 2>/dev/null || echo unknown; }
-STUDIO_SWAPPED=0
-refresh_studio() {
-  local cur remote tmp
-  cur="$(studio_sha "$STUDIO_SRC")"
-  if [ ! -d "$STUDIO_NEXT" ]; then
-    remote="$($SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
-      timeout 60 git ls-remote "$STUDIO_REPO" refs/heads/main 2>/dev/null | cut -f1 || true)"
-    if [ -z "$remote" ]; then
-      log "studio: $STUDIO_REPO not readable from the droplet; building current checkout (${cur:0:12})"
-      return 0
-    fi
-    if [ "$remote" = "$cur" ]; then
-      log "studio: checkout already at grok-agent-studio main (${cur:0:12})"
-      return 0
-    fi
-    tmp="$($SUDO -u "$OWNER" mktemp -d /tmp/studio-src.XXXXXX)"
-    if ! $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
-        timeout 300 git clone --quiet --depth 1 --branch main "$STUDIO_REPO" "$tmp/repo"; then
-      $SUDO rm -rf "${tmp:?}"
-      echo "deploy: studio: fetch of $STUDIO_REPO failed" >&2; return 1
-    fi
-    $SUDO -u "$OWNER" mkdir "$STUDIO_NEXT"
-    $SUDO -u "$OWNER" sh -c 'git -C "$1/repo" archive HEAD | tar -x -C "$2" && git -C "$1/repo" rev-parse HEAD > "$2/COMMIT_SHA"' _ "$tmp" "$STUDIO_NEXT"
-    $SUDO rm -rf "${tmp:?}"
+needs_manual_rebuild() {
+  echo "deploy: $* — manual image rebuild needs Andrew's approval" >&2
+  if [[ $DRY_RUN -eq 0 ]]; then
+    g reset --quiet --keep "$PREV"
+    restore_untracked_overwrites
   fi
-  [ -f "$STUDIO_NEXT/COMMIT_SHA" ] || { echo "deploy: studio: $STUDIO_NEXT has no COMMIT_SHA; refusing" >&2; return 1; }
-  [ -f "$STUDIO_NEXT/Dockerfile" ] || { echo "deploy: studio: $STUDIO_NEXT has no Dockerfile; refusing" >&2; return 1; }
-  log "studio: source ${cur:0:12} -> $(studio_sha "$STUDIO_NEXT" | cut -c1-12) (old tree kept at backends/grok-agent-studio.prev-$STAMP)"
-  $SUDO mv "$STUDIO_SRC" "$STUDIO_SRC.prev-$STAMP"
-  $SUDO mv "$STUDIO_NEXT" "$STUDIO_SRC"
-  STUDIO_SWAPPED=1
+  exit 8
 }
 
-# --- analysis source refresh ---------------------------------------------------------
-analysis_sha() { cat "$1/COMMIT_SHA" 2>/dev/null || echo unknown; }
-ANALYSIS_SWAPPED=0
-refresh_analysis() {
-  local cur remote tmp
-  cur="$(analysis_sha "$ANALYSIS_SRC")"
-  if [ ! -d "$ANALYSIS_SRC" ] && [ ! -d "$ANALYSIS_NEXT" ]; then
-    remote="$($SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
-      timeout 60 git ls-remote "$ANALYSIS_REPO" refs/heads/main 2>/dev/null | cut -f1 || true)"
-    if [ -z "$remote" ]; then
-      echo "deploy: analysis: missing $ANALYSIS_SRC and $ANALYSIS_REPO not readable; clone the repo before enabling analysis" >&2
-      return 1
-    fi
-    tmp="$($SUDO -u "$OWNER" mktemp -d /tmp/analysis-src.XXXXXX)"
-    if ! $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
-        timeout 300 git clone --quiet --depth 1 --branch main "$ANALYSIS_REPO" "$tmp/repo"; then
-      $SUDO rm -rf "${tmp:?}"
-      echo "deploy: analysis: initial fetch of $ANALYSIS_REPO failed" >&2
-      return 1
-    fi
-    $SUDO -u "$OWNER" mkdir -p "$ANALYSIS_SRC"
-    $SUDO -u "$OWNER" sh -c 'git -C "$1/repo" archive HEAD | tar -x -C "$2" && git -C "$1/repo" rev-parse HEAD > "$2/COMMIT_SHA"' _ "$tmp" "$ANALYSIS_SRC"
-    $SUDO rm -rf "${tmp:?}"
-    log "analysis: seeded checkout from model-analysis-tools main ($(analysis_sha "$ANALYSIS_SRC" | cut -c1-12))"
-    return 0
-  fi
-  if [ ! -d "$ANALYSIS_NEXT" ]; then
-    remote="$($SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
-      timeout 60 git ls-remote "$ANALYSIS_REPO" refs/heads/main 2>/dev/null | cut -f1 || true)"
-    if [ -z "$remote" ]; then
-      log "analysis: $ANALYSIS_REPO not readable from the droplet; building current checkout (${cur:0:12})"
-      return 0
-    fi
-    if [ "$remote" = "$cur" ]; then
-      log "analysis: checkout already at model-analysis-tools main (${cur:0:12})"
-      return 0
-    fi
-    tmp="$($SUDO -u "$OWNER" mktemp -d /tmp/analysis-src.XXXXXX)"
-    if ! $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
-        timeout 300 git clone --quiet --depth 1 --branch main "$ANALYSIS_REPO" "$tmp/repo"; then
-      $SUDO rm -rf "${tmp:?}"
-      echo "deploy: analysis: fetch of $ANALYSIS_REPO failed" >&2
-      return 1
-    fi
-    $SUDO -u "$OWNER" mkdir "$ANALYSIS_NEXT"
-    $SUDO -u "$OWNER" sh -c 'git -C "$1/repo" archive HEAD | tar -x -C "$2" && git -C "$1/repo" rev-parse HEAD > "$2/COMMIT_SHA"' _ "$tmp" "$ANALYSIS_NEXT"
-    $SUDO rm -rf "${tmp:?}"
-  fi
-  [ -f "$ANALYSIS_NEXT/COMMIT_SHA" ] || { echo "deploy: analysis: $ANALYSIS_NEXT has no COMMIT_SHA; refusing" >&2; return 1; }
-  [ -f "$ANALYSIS_NEXT/Dockerfile" ] || { echo "deploy: analysis: $ANALYSIS_NEXT has no Dockerfile; refusing" >&2; return 1; }
-  log "analysis: source ${cur:0:12} -> $(analysis_sha "$ANALYSIS_NEXT" | cut -c1-12) (old tree kept at backends/model-analysis-tools.prev-$STAMP)"
-  $SUDO mv "$ANALYSIS_SRC" "$ANALYSIS_SRC.prev-$STAMP"
-  $SUDO mv "$ANALYSIS_NEXT" "$ANALYSIS_SRC"
-  ANALYSIS_SWAPPED=1
-}
+while IFS= read -r line; do
+  [[ -z "$line" ]] && continue
+  needs_manual_rebuild "$line"
+done < <(git -C "$ROOT" diff --name-only "$PREV" "$SHA" 2>/dev/null | grep -E '(^Dockerfile$|/Dockerfile$|yarn\.lock|package-lock\.json|pnpm-lock\.yaml|\.dockerignore$)' || true)
+
+COMPOSE_CHANGED=$(git -C "$ROOT" diff --name-only "$PREV" "$SHA" -- 'compose/projects/*.yml' 'docker-compose.yml' || true)
+if [ -n "$COMPOSE_CHANGED" ]; then
+  needs_manual_rebuild "compose definition changed: $COMPOSE_CHANGED"
+fi
 
 health() {
   local ok=0 c code
@@ -218,51 +150,142 @@ health() {
     if [ $ok = 1 ]; then
       [ "$($SUDO docker inspect -f '{{.State.Running}}' discord 2>/dev/null)" = true ] || { ok=0; c=discord; code="not running"; }
     fi
-    # d20 is DNS-only. A recreated nginx must keep serving the real origin cert, not CN=localhost.
     if [ $ok = 1 ]; then
       "$ROOT/scripts/check-direct-tls.sh" 127.0.0.1:443 || { ok=0; c=d20.zoto.io; code="certificate"; }
     fi
-    [ $ok = 1 ] && { log "health ok (${checks[*]} = 200; discord running)"; return 0; }
+    [ $ok = 1 ] && { log "health ok"; return 0; }
     sleep 6
   done
-  echo "deploy: health failed ($c -> $code)" >&2; return 1
+  echo "deploy: health failed ($c -> $code)" >&2
+  return 1
 }
 
-rollback() {
-  echo "deploy: rolling back to ${PREV:0:12}" >&2
+rollback_git() {
+  echo "deploy: rolling back git to ${PREV:0:12}" >&2
   g reset --quiet --keep "$PREV"
   restore_untracked_overwrites
-  if [ "$STUDIO_SWAPPED" = 1 ]; then
-    $SUDO mv "$STUDIO_SRC" "$STUDIO_SRC.failed-$STAMP"
-    $SUDO cp -a "$STUDIO_SRC.prev-$STAMP" "$STUDIO_SRC"
-    echo "deploy: studio source restored; failed tree kept at backends/grok-agent-studio.failed-$STAMP" >&2
-  fi
-  if [ "$ANALYSIS_SWAPPED" = 1 ]; then
-    $SUDO mv "$ANALYSIS_SRC" "$ANALYSIS_SRC.failed-$STAMP"
-    $SUDO cp -a "$ANALYSIS_SRC.prev-$STAMP" "$ANALYSIS_SRC"
-    echo "deploy: analysis source restored; failed tree kept at backends/model-analysis-tools.failed-$STAMP" >&2
-  fi
-  for s in "${SERVICES[@]}"; do
-    $SUDO docker image inspect "zoto-sites-$s:rollback-$STAMP" >/dev/null 2>&1 && $SUDO docker tag "zoto-sites-$s:rollback-$STAMP" "zoto-sites-$s:latest"
-  done
-  dc up -d --no-deps --no-build "${SERVICES[@]}" "${SIDECARS[@]}"
-  health || echo "deploy: WARNING health still failing after rollback" >&2
-  exit 1
 }
 
-refresh_analysis || rollback
-refresh_studio || rollback
+remote_main_sha() {
+  local remote=$1
+  $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
+    timeout 60 git ls-remote "$remote" refs/heads/main 2>/dev/null | awk '{print $1}'
+}
 
-# --- build (all services) then deploy ---------------------------------------------------
-log "building ${SERVICES[*]}"
-dc build "${SERVICES[@]}" || { echo "deploy: build failed; nothing was replaced" >&2; rollback; }
-for s in analysis studio auth "${SIDECARS[@]}" today discord botz nginx; do
-  dc up -d --no-deps --no-build "$s" || rollback
+sync_external_repo() {
+  local name=$1 host_path=$2 remote=$3 target_sha=$4
+  if [ ! -d "$host_path/.git" ]; then
+    log "$name: seeding git checkout at $host_path"
+    $SUDO -u "$OWNER" rm -rf "$host_path"
+    $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
+      timeout 300 git clone --quiet --depth 50 "$remote" "$host_path" || return 1
+  fi
+  $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
+    git -C "$host_path" fetch --quiet origin "$target_sha" 2>/dev/null \
+    || $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
+      git -C "$host_path" fetch --quiet --depth 50 origin main
+}
+
+# Services touched by this zoto-sites revision
+PLAN=()
+PLAN_ERR="$(mktemp)"
+set +e
+DEPLOY_ROOT="$ROOT" python3 "$SCRIPTS_DIR/deploy-plan.py" "$PREV" "$SHA" 2>"$PLAN_ERR" | mapfile -t PLAN
+rc=${PIPESTATUS[0]}
+set -e
+if [ "$rc" -ne 0 ]; then
+  cat "$PLAN_ERR" >&2 || true
+  if [ "$rc" -eq 10 ]; then
+    needs_manual_rebuild "deploy-plan reported blocked paths"
+  fi
+  echo "deploy: deploy-plan.py failed (exit $rc)" >&2
+  exit "$rc"
+fi
+if [ -s "$PLAN_ERR" ]; then
+  cat "$PLAN_ERR" >&2
+fi
+rm -f "$PLAN_ERR"
+
+PURGE_NGINX=0
+for s in "${PLAN[@]}"; do
+  [[ "$s" == nginx ]] && PURGE_NGINX=1
 done
-# Health first: the nginx entrypoint copies TLS material on start, so config tests are only meaningful once it serves.
-health || rollback
-$SUDO docker exec nginx nginx -t >/dev/null 2>&1 || { echo "deploy: nginx -t failed after start" >&2; rollback; }
-[ "$($SUDO docker inspect -f '{{.State.Restarting}}' "${SERVICES[@]}" "${SIDECARS[@]}" | sort -u)" = "false" ] || { echo "deploy: a container is restart-looping" >&2; rollback; }
 
-echo "$STAMP ${PREV} -> ${SHA} ok studio=$(studio_sha "$STUDIO_SRC") analysis=$(analysis_sha "$ANALYSIS_SRC")" | $SUDO tee -a "$LOG_DIR/receipts.log" >/dev/null
-log "deployed ${SHA:0:12} (studio $(studio_sha "$STUDIO_SRC" | cut -c1-12); analysis $(analysis_sha "$ANALYSIS_SRC" | cut -c1-12))"
+FAILED=0
+for s in "${PLAN[@]}"; do
+  case "$s" in
+    studio|analysis)
+      ext_sha=""
+      if [ "$s" = studio ]; then
+        if [ -f "$STUDIO_NEXT/COMMIT_SHA" ]; then
+          ext_sha="$(cat "$STUDIO_NEXT/COMMIT_SHA")"
+        elif remote_main_sha="$(remote_main_sha "$STUDIO_REPO")" && [ -n "$remote_main_sha" ]; then
+          ext_sha="$remote_main_sha"
+        else
+          ext_sha="$(cat "$STUDIO_SRC/COMMIT_SHA" 2>/dev/null || echo "$SHA")"
+        fi
+        sync_external_repo studio "$STUDIO_SRC" "$STUDIO_REPO" "$ext_sha" || FAILED=1
+        log "studio: deploy target ${ext_sha:0:12}"
+        in_container studio "$ext_sha" || FAILED=1
+      else
+        if [ -f "$ANALYSIS_NEXT/COMMIT_SHA" ]; then
+          ext_sha="$(cat "$ANALYSIS_NEXT/COMMIT_SHA")"
+        elif remote_main_sha="$(remote_main_sha "$ANALYSIS_REPO")" && [ -n "$remote_main_sha" ]; then
+          ext_sha="$remote_main_sha"
+        else
+          ext_sha="$(cat "$ANALYSIS_SRC/COMMIT_SHA" 2>/dev/null || echo "$SHA")"
+        fi
+        sync_external_repo analysis "$ANALYSIS_SRC" "$ANALYSIS_REPO" "$ext_sha" || FAILED=1
+        in_container analysis "$ext_sha" || FAILED=1
+      fi
+      ;;
+    *)
+      in_container "$s" "$SHA" || FAILED=1
+      ;;
+  esac
+done
+
+# Studio/analysis when zoto-sites did not change their prefixes but external main moved
+for pair in studio:"$STUDIO_SRC":"$STUDIO_REPO" analysis:"$ANALYSIS_SRC":"$ANALYSIS_REPO"; do
+  name="${pair%%:*}"
+  rest="${pair#*:}"
+  host="${rest%%:*}"
+  remote="${rest#*:}"
+  if printf '%s\n' "${PLAN[@]}" | grep -qx "$name"; then
+    continue
+  fi
+  if ! $SUDO docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -q true; then
+    log "skip: no running container for $name"
+    continue
+  fi
+  ext_sha="$($SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
+    timeout 60 git ls-remote "$remote" refs/heads/main 2>/dev/null | awk '{print $1}')"
+  [ -n "$ext_sha" ] || continue
+  cur="$($SUDO docker exec "$name" cat "/app/COMMIT_SHA" 2>/dev/null || true)"
+  if [ "$cur" = "$ext_sha" ]; then
+    continue
+  fi
+  log "$name: external main ${ext_sha:0:12} ahead of container ${cur:0:12}"
+  sync_external_repo "$name" "$host" "$remote" "$ext_sha" || FAILED=1
+  in_container "$name" "$ext_sha" || FAILED=1
+done
+
+if [ "$FAILED" -ne 0 ]; then
+  rollback_git
+  exit 1
+fi
+
+if [[ $DRY_RUN -eq 1 ]]; then
+  log "dry-run complete; no health check or purge"
+  exit 0
+fi
+
+health || { rollback_git; exit 1; }
+$SUDO docker exec nginx nginx -t >/dev/null 2>&1 || { rollback_git; exit 1; }
+
+if [ "$PURGE_NGINX" -eq 1 ]; then
+  bash "$ROOT/scripts/deploy-purge-cloudflare.sh" "https://botz.ai/ https://botz.ai/index.html" || true
+fi
+
+echo "$STAMP ${PREV} -> ${SHA} in-container ok plan=${PLAN[*]}" | $SUDO tee -a "$LOG_DIR/receipts.log" >/dev/null
+log "deployed ${SHA:0:12} in-container (services: ${PLAN[*]:-none})"

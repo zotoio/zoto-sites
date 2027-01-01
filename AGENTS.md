@@ -43,6 +43,10 @@ Run in a **tmux** session for long-lived dev (`botz-dev` or similar). Nodemon re
 
 Fresh `/editorials` generation calls NewsAPI and OpenAI. For UI/API wiring tests without real keys, use placeholder keys in `.env` and add several hourly cache files under `CACHE_DIR` named `YYYY-MM-DD-HH.json` (see existing production cache layout). **Navigation logic can throw if fewer than ~4 cache JSON files exist** when serving cached editorials (edge case in `getNextAndPreviousFilenames`).
 
+### Production deploy (droplet)
+
+`scripts/deploy-sites.sh` **never** runs `docker build`, `compose build`, or recreates containers. It copies changed runtime files into running services via `scripts/deploy-in-container.py`, updates `COMMIT_SHA`, restarts (or `nginx -s reload`), and rolls back on health failure. Dependency, Dockerfile, or compose volume changes require Andrew’s approval for a manual image rebuild.
+
 ### auth.botz.ai (Docker / production)
 
 Central SSO broker: compose fragment `compose/projects/auth.yml`, nginx project `projects/botz.ai/auth/`. Source is in-repo at `backends/auth`. Secrets in `backends/auth/.env` from `backends/auth/.env.example`. Required: `AUTH_SESSION_SECRET`, `AUTH_SECRETS_KEY`, `AUTH_GITHUB_CLIENT_ID`, `AUTH_GITHUB_CLIENT_SECRET`. Listens on port **8790**; health at `/health`. Shared session cookie Domain=`.botz.ai`. Do not set `AUTH_DEMO` in production. Pipeline deploy includes `auth` in `scripts/deploy-sites.sh`. Other sites are not wired to this broker in the first PR.

@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { githubConfigured, loadConfig } from "./config.mjs";
+import { assertDemoAllowed, githubConfigured, loadConfig } from "./config.mjs";
 import {
   decryptSecret,
   encryptSecret,
@@ -27,7 +27,7 @@ import {
   readStateCookie,
   readTenantCookie,
 } from "./cookies.mjs";
-import { activeProviderFor, discoverTenant } from "./discovery.mjs";
+import { activeProviderFor, discoverTenant, publicDiscovery } from "./discovery.mjs";
 import {
   allowedCliRedirect,
   clientRedirectOk,
@@ -73,6 +73,7 @@ const MIME = { ".css": "text/css", ".js": "text/javascript", ".png": "image/png"
 
 export function createAuthApp(overrides = {}) {
   const cfg = loadConfig(overrides);
+  assertDemoAllowed(cfg);
   if (!cfg.sessionSecret || cfg.sessionSecret.length < 16) {
     if (!cfg.demo) throw new Error("AUTH_SESSION_SECRET is required");
     cfg.sessionSecret = cfg.sessionSecret || "demo-session-secret-demo-session-secret";
@@ -329,11 +330,11 @@ export function createAuthApp(overrides = {}) {
         return demoLogin(res, store, demoUser);
       }
       const discovery = discoverTenant(store, { email, org });
+      const visible = email || org ? publicDiscovery(store, { email, org }) : { matched: false, tenant: null, provider: "github" };
       const request = Object.fromEntries(url.searchParams.entries());
       if (url.searchParams.get("lookup") && !url.searchParams.get("continue") && !url.searchParams.get("provider")) {
         return html(res, 200, renderSignIn({
-          store,
-          discovery: email || org ? discovery : { tenant: null },
+          discovery: visible,
           email,
           org,
           request,
@@ -343,7 +344,7 @@ export function createAuthApp(overrides = {}) {
         }));
       }
       if ((url.searchParams.get("continue") || url.searchParams.get("provider")) && discovery.tenant) {
-        const provider = url.searchParams.get("provider") || activeProviderFor(discovery.tenant);
+        const provider = url.searchParams.get("provider") || (visible.matched ? activeProviderFor(discovery.tenant) : "github");
         return startProvider(req, res, store, {
           tenant: discovery.tenant,
           provider,
@@ -362,8 +363,7 @@ export function createAuthApp(overrides = {}) {
         });
       }
       return html(res, 200, renderSignIn({
-        store,
-        discovery: email || org ? discovery : { tenant: null },
+        discovery: visible,
         email,
         org,
         request,
@@ -629,10 +629,10 @@ export function createAuthApp(overrides = {}) {
     }
 
     if (req.method === "GET" && url.pathname === "/api/discover") {
-      const discovery = discoverTenant(store, { email: url.searchParams.get("email"), org: url.searchParams.get("org") });
+      const discovery = publicDiscovery(store, { email: url.searchParams.get("email"), org: url.searchParams.get("org") });
       return send(res, 200, {
-        tenant: discovery.tenant?.id || null,
-        provider: activeProviderFor(discovery.tenant),
+        tenant: discovery.tenant,
+        provider: discovery.provider,
         reason: discovery.reason,
       });
     }

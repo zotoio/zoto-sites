@@ -25,7 +25,7 @@ Copy `backends/auth/.env.example` to `backends/auth/.env` on the droplet (`chmod
 | `AUTH_COOKIE_DOMAIN` | `.botz.ai` |
 | `AUTH_SUPERADMIN_LOGINS` | Comma-separated GitHub logins (default `wyvern8`) |
 
-Optional: `AUTH_JWT_PRIVATE_KEY`, `AUTH_GITHUB_ALLOWED_ORG`, `AUTH_DATA_DIR`, `AUTH_PORT`. Never set `AUTH_DEMO=1` in production.
+Optional: `AUTH_JWT_PRIVATE_KEY`, `AUTH_GITHUB_ALLOWED_ORG`, `AUTH_DATA_DIR`, `AUTH_PORT`. Never set `AUTH_DEMO=1` in production. The process refuses to start if `AUTH_DEMO=1` and `AUTH_PUBLIC_ORIGIN` is `https://auth.botz.ai`.
 
 GitHub OAuth App callback: `https://auth.botz.ai/sso/github/callback`.
 Entra / OIDC redirect URI: `https://auth.botz.ai/sso/oidc/callback`.

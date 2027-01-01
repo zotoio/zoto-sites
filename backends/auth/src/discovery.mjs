@@ -26,3 +26,26 @@ export function activeProviderFor(tenant) {
   if (!allowed.includes(active)) return allowed.includes("github") ? "github" : allowed[0];
   return active;
 }
+
+/** Public discovery never names the root tenant for an unknown domain or org slug. */
+export function publicDiscovery(store, query = {}) {
+  const discovery = discoverTenant(store, query);
+  if (discovery.reason === "org" || discovery.reason === "email-domain") {
+    return {
+      matched: true,
+      tenant: discovery.tenant.id,
+      provider: activeProviderFor(discovery.tenant),
+      reason: discovery.reason,
+      domain: discovery.domain || "",
+      resolved: discovery.tenant,
+    };
+  }
+  return {
+    matched: false,
+    tenant: null,
+    provider: "github",
+    reason: "default",
+    domain: discovery.domain || "",
+    resolved: discovery.tenant,
+  };
+}

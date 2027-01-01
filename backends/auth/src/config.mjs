@@ -46,3 +46,18 @@ export function loadConfig(overrides = {}) {
 export function githubConfigured(cfg) {
   return Boolean(cfg.githubClientId && cfg.githubClientSecret);
 }
+
+export function isProductionAuthOrigin(origin) {
+  try {
+    const url = new URL(origin);
+    return url.protocol === "https:" && url.hostname === "auth.botz.ai";
+  } catch {
+    return String(origin || "").replace(/\/$/, "") === "https://auth.botz.ai";
+  }
+}
+
+export function assertDemoAllowed(cfg) {
+  if (cfg.demo && isProductionAuthOrigin(cfg.publicOrigin)) {
+    throw new Error("AUTH_DEMO cannot be enabled when AUTH_PUBLIC_ORIGIN is https://auth.botz.ai");
+  }
+}

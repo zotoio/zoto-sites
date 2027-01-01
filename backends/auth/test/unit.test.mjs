@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { pkceChallengeS256, seal, unseal, encryptSecret, decryptSecret } from "../src/crypto.mjs";
 import { issueTenantCookie, readTenantCookie } from "../src/cookies.mjs";
 import { mapRoles } from "../src/mapping.mjs";
-import { discoverTenant } from "../src/discovery.mjs";
+import { discoverTenant, publicDiscovery } from "../src/discovery.mjs";
 import { fetchGraphGroups, exchangeEntra } from "../src/providers/entra.mjs";
-import { loadConfig } from "../src/config.mjs";
+import { assertDemoAllowed, loadConfig } from "../src/config.mjs";
+import { createAuthApp } from "../src/app.mjs";
 
 test("PKCE S256 challenge matches the verifier", () => {
   const verifier = "a".repeat(43);
@@ -64,6 +65,51 @@ test("home-realm discovery by email domain and org", () => {
   };
   assert.equal(discoverTenant(store, { email: "alex@acme-partner.example" }).tenant.id, "acme-partner");
   assert.equal(discoverTenant(store, { org: "zotoio" }).tenant.id, "zotoio");
+});
+
+test("public discovery falls back to GitHub without naming an unknown domain or org", () => {
+  const store = {
+    tenants: {
+      zotoio: { id: "zotoio", root: true, discoveryDomains: ["zoto.io"], activeProvider: "github" },
+      "acme-partner": {
+        id: "acme-partner",
+        discoveryDomains: ["acme-partner.example"],
+        activeProvider: "entra",
+        policy: { allowedProviders: ["github", "entra"] },
+      },
+    },
+  };
+  const known = publicDiscovery(store, { email: "alex@acme-partner.example" });
+  assert.equal(known.matched, true);
+  assert.equal(known.tenant, "acme-partner");
+  assert.equal(known.provider, "entra");
+
+  const unknownEmail = publicDiscovery(store, { email: "nobody@unknown.example" });
+  assert.equal(unknownEmail.matched, false);
+  assert.equal(unknownEmail.tenant, null);
+  assert.equal(unknownEmail.provider, "github");
+  assert.equal(unknownEmail.reason, "default");
+
+  const unknownOrg = publicDiscovery(store, { org: "no-such-org" });
+  assert.equal(unknownOrg.matched, false);
+  assert.equal(unknownOrg.tenant, null);
+  assert.equal(unknownOrg.provider, "github");
+  assert.equal(unknownOrg.reason, "default");
+});
+
+test("AUTH_DEMO is refused on the production auth origin", () => {
+  const cfg = loadConfig({ demo: true, publicOrigin: "https://auth.botz.ai" });
+  assert.throws(() => assertDemoAllowed(cfg), /AUTH_DEMO cannot be enabled/);
+  assert.throws(
+    () => createAuthApp({
+      demo: true,
+      publicOrigin: "https://auth.botz.ai",
+      sessionSecret: "test-session-secret-test-session-secret",
+      secretsKey: "22".repeat(32),
+    }),
+    /AUTH_DEMO cannot be enabled/,
+  );
+  assert.doesNotThrow(() => assertDemoAllowed(loadConfig({ demo: true, publicOrigin: "http://127.0.0.1:8790" })));
 });
 
 test("Entra Graph memberOf paginates and collects ids and display names", async () => {

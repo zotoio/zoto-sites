@@ -71,13 +71,14 @@ ${shell}
 </body></html>`;
 }
 
-export function renderSignIn({ store, discovery, email, org, error, request, demo, githubReady }) {
-  const tenants = Object.values(store.tenants);
-  const provider = discovery?.tenant?.activeProvider || "github";
+export function renderSignIn({ discovery, email, org, error, request, demo, githubReady }) {
+  const provider = discovery?.matched ? discovery.provider || "github" : "github";
   const providerLabel = provider === "entra" ? "Microsoft Entra ID" : provider === "oidc" ? "OIDC" : "GitHub";
-  const discoverHtml = discovery?.tenant
-    ? `<div class="org-row"><span>${esc(discovery.domain || discovery.tenant.id)} → <b>${esc(discovery.tenant.id)}</b></span><span class="zs-pill">${esc(providerLabel)}</span></div>`
-    : "";
+  const discoverHtml = discovery?.matched
+    ? `<div class="org-row"><span>${esc(discovery.domain || org || discovery.tenant)} → <b>${esc(discovery.tenant)}</b></span><span class="zs-pill">${esc(providerLabel)}</span></div>`
+    : email || org
+      ? `<div class="org-row"><span>Continue with GitHub</span><span class="zs-pill">GitHub</span></div>`
+      : "";
   return layout({
     title: "Sign in",
     demo,
@@ -86,8 +87,8 @@ export function renderSignIn({ store, discovery, email, org, error, request, dem
       <div><h1>Sign in to Botz</h1><div class="muted">One session for analysis, mcp, swarm and studio.</div></div>
       ${error ? `<div class="banner-err">${esc(error)}</div>` : ""}
       <label>Work email<input name="email" type="email" value="${esc(email || "")}" placeholder="you@company.example"/></label>
+      <label>Organisation (optional)<input name="org" value="${esc(org || "")}" placeholder="org-slug" autocomplete="organization"/></label>
       ${discoverHtml}
-      <input type="hidden" name="org" value="${esc(org || discovery?.tenant?.id || "")}"/>
       ${request?.client_id ? `<input type="hidden" name="client_id" value="${esc(request.client_id)}"/>` : ""}
       ${request?.redirect_uri ? `<input type="hidden" name="redirect_uri" value="${esc(request.redirect_uri)}"/>` : ""}
       ${request?.state ? `<input type="hidden" name="state" value="${esc(request.state)}"/>` : ""}
@@ -97,8 +98,6 @@ export function renderSignIn({ store, discovery, email, org, error, request, dem
       ${(email || org) ? `<button class="primary" name="continue" value="1">Continue with ${esc(providerLabel)}</button>` : `<button class="primary" name="lookup" value="1">Continue</button>`}
       <div class="muted" style="text-align:center">or</div>
       <button name="provider" value="github">Continue with GitHub (default)</button>
-      <div class="muted">Or choose your organisation</div>
-      ${tenants.map((t) => `<a class="org-row" href="/login?org=${encodeURIComponent(t.id)}${email ? `&email=${encodeURIComponent(email)}` : ""}"><span>${esc(t.id)}</span><span class="zs-pill">${t.activeProvider === "entra" ? "Microsoft Entra ID" : t.activeProvider === "oidc" ? "OIDC" : "GitHub"}</span></a>`).join("")}
       ${request?.redirect_uri ? `<div class="muted">Requested by: ${esc(request.client_id || "relying site")} · PKCE S256</div>` : ""}
       ${demo ? `<div class="muted">Demo sign-in</div>
         <button name="demo" value="wyvern8">Demo: wyvern8 (superadmin)</button>

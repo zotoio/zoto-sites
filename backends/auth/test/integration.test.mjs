@@ -205,6 +205,43 @@ test("discovery endpoint maps acme-partner.example to Entra", async () => {
   });
 });
 
+test("public login never enumerates tenants", async () => {
+  await withApp({ demo: false, sessionSecret: "test-session-secret-test-session-secret", secretsKey: "22".repeat(32) }, async (ctx) => {
+    const html = await (await req(ctx.origin, "/login")).text();
+    assert.match(html, /Organisation \(optional\)/);
+    assert.match(html, /name="org"/);
+    assert.doesNotMatch(html, /Or choose your organisation/);
+    assert.doesNotMatch(html, /href="\/login\?org=/);
+    assert.doesNotMatch(html, /acme-partner|northwind|demo-sandbox/);
+    assert.doesNotMatch(html, /Demo: wyvern8/);
+  });
+});
+
+test("unknown domain and org discovery fall back to GitHub without revealing existence", async () => {
+  await withApp({}, async (ctx) => {
+    const unknownEmail = await (await req(ctx.origin, "/api/discover?email=nobody@unknown.example")).json();
+    assert.equal(unknownEmail.tenant, null);
+    assert.equal(unknownEmail.provider, "github");
+    assert.equal(unknownEmail.reason, "default");
+
+    const unknownOrg = await (await req(ctx.origin, "/api/discover?org=no-such-org")).json();
+    assert.equal(unknownOrg.tenant, null);
+    assert.equal(unknownOrg.provider, "github");
+    assert.equal(unknownOrg.reason, "default");
+
+  });
+  await withApp({ demo: false, sessionSecret: "test-session-secret-test-session-secret", secretsKey: "22".repeat(32) }, async (ctx) => {
+    const lookup = await req(ctx.origin, "/login?email=nobody@unknown.example&org=no-such-org&lookup=1");
+    assert.equal(lookup.status, 200);
+    const html = await lookup.text();
+    assert.match(html, /Continue with GitHub/);
+    assert.doesNotMatch(html, /no-such-org →/);
+    assert.doesNotMatch(html, /unknown\.example →/);
+    assert.doesNotMatch(html, /zotoio/);
+    assert.doesNotMatch(html, /acme-partner|northwind|demo-sandbox/);
+  });
+});
+
 test("access request approval writes per-site grants", async () => {
   await withApp({}, async (ctx) => {
     const jar = cookieJar();

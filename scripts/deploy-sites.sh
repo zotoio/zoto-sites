@@ -73,7 +73,12 @@ mounts() {
 MOUNTS_BEFORE="$(mounts)"
 
 g fetch --quiet origin main
+g fetch --quiet origin "$SHA" 2>/dev/null || true
 g merge-base --is-ancestor "$SHA" origin/main || { echo "deploy: $SHA is not on origin/main" >&2; exit 5; }
+g rev-parse --verify "$SHA^{commit}" >/dev/null || {
+  echo "deploy: cannot resolve commit $SHA after fetch" >&2
+  exit 5
+}
 
 UNTRACKED_BACKUP="/tmp/zoto-sites-untracked-overwrite-$STAMP"
 restore_untracked_overwrites() {
@@ -91,7 +96,7 @@ clear_untracked_overwrites() {
       $SUDO -u "$OWNER" mv "$ROOT/$f" "$UNTRACKED_BACKUP/$f"
       log "moved untracked $f aside for checkout"
     fi
-  done < <(g diff -z --name-only --diff-filter=A HEAD "$SHA")
+  done < <(g diff -z --name-only --diff-filter=A "$PREV" "$SHA" 2>/dev/null || true)
 }
 if [[ $DRY_RUN -eq 0 ]]; then
   log "checking untracked paths that ${SHA:0:12} will write"
@@ -131,9 +136,9 @@ needs_manual_rebuild() {
 while IFS= read -r line; do
   [[ -z "$line" ]] && continue
   needs_manual_rebuild "$line"
-done < <(git -C "$ROOT" diff --name-only "$PREV" "$SHA" 2>/dev/null | grep -E '(^Dockerfile$|/Dockerfile$|yarn\.lock|package-lock\.json|pnpm-lock\.yaml|\.dockerignore$)' || true)
+done < <(g diff --name-only "$PREV" "$SHA" 2>/dev/null | grep -E '(^Dockerfile$|/Dockerfile$|yarn\.lock|package-lock\.json|pnpm-lock\.yaml|\.dockerignore$)' || true)
 
-COMPOSE_CHANGED=$(git -C "$ROOT" diff --name-only "$PREV" "$SHA" -- 'compose/projects/*.yml' 'docker-compose.yml' || true)
+COMPOSE_CHANGED=$(g diff --name-only "$PREV" "$SHA" -- 'compose/projects/*.yml' 'docker-compose.yml' 2>/dev/null || true)
 if [ -n "$COMPOSE_CHANGED" ]; then
   needs_manual_rebuild "compose definition changed: $COMPOSE_CHANGED"
 fi

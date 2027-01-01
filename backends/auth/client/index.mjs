@@ -1,16 +1,26 @@
 /**
  * Shared Botz CLI auth client (ESM, no runtime deps).
- * CLIs adopt this in follow-up PRs: model-analysis, botz-mcp-swarm-cli, botz-cli.
- *
- * Token storage: OS keychain when `AUTH_TOKEN_STORE=keychain` is implemented by the
- * host CLI; otherwise ~/.config/botz/auth.json mode 0600. Access tokens are short-lived.
- * CI keeps BOTZ_API_KEY / SWARM_TOKEN.
+ * Token storage: OS keychain (macOS Keychain, Linux secret-service, Windows Credential Manager)
+ * with ~/.config/botz/auth.json mode 0600 fallback. Access tokens are short-lived.
+ * CI keeps BOTZ_API_KEY / SWARM_TOKEN, or uses OAuth client credentials.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync, unlinkSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import {
+  clearTokens,
+  loadTokens,
+  saveTokens,
+  tokenPath,
+  tokenStorageLabel,
+} from "./store.mjs";
+
+export {
+  clearTokens,
+  loadTokens,
+  saveTokens,
+  tokenPath,
+  tokenStorageLabel,
+} from "./store.mjs";
 
 export function pkce() {
   const verifier = randomBytes(32).toString("base64url");
@@ -18,36 +28,25 @@ export function pkce() {
   return { verifier, challenge, method: "S256" };
 }
 
-export function tokenPath() {
-  return join(homedir(), ".config", "botz", "auth.json");
-}
-
-export function saveTokens(tokens, path = tokenPath()) {
-  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
-  writeFileSync(path, `${JSON.stringify(tokens, null, 2)}\n`, { mode: 0o600 });
-  chmodSync(path, 0o600);
-}
-
-export function loadTokens(path = tokenPath()) {
-  if (!existsSync(path)) return null;
-  return JSON.parse(readFileSync(path, "utf8"));
-}
-
-export function clearTokens(path = tokenPath()) {
-  if (existsSync(path)) unlinkSync(path);
-}
-
-async function postForm(url, body) {
+async function postForm(url, body, headers = {}) {
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json", ...headers },
     body: new URLSearchParams(body),
   });
   const data = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, data };
 }
 
-export async function loginLoopback({ issuer, clientId = "botz-cli", openBrowser } = {}) {
+function authorizeUrl(issuer, params) {
+  const authorize = new URL("/cli/authorize", issuer);
+  for (const [key, value] of Object.entries(params)) {
+    if (value) authorize.searchParams.set(key, value);
+  }
+  return authorize;
+}
+
+export async function loginLoopback({ issuer, clientId = "botz-cli", openBrowser, org, email, scope } = {}) {
   const { verifier, challenge } = pkce();
   const state = randomBytes(16).toString("hex");
   const server = createServer();
@@ -56,14 +55,18 @@ export async function loginLoopback({ issuer, clientId = "botz-cli", openBrowser
     server.on("error", reject);
   });
   const redirectUri = `http://127.0.0.1:${port}/callback`;
-  const authorize = new URL("/cli/authorize", issuer);
-  authorize.searchParams.set("client_id", clientId);
-  authorize.searchParams.set("redirect_uri", redirectUri);
-  authorize.searchParams.set("response_type", "code");
-  authorize.searchParams.set("code_challenge", challenge);
-  authorize.searchParams.set("code_challenge_method", "S256");
-  authorize.searchParams.set("state", state);
-  authorize.searchParams.set("nonce", randomBytes(16).toString("hex"));
+  const authorize = authorizeUrl(issuer, {
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    state,
+    nonce: randomBytes(16).toString("hex"),
+    org,
+    email,
+    scope,
+  });
   const code = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("login_timeout")), 180000);
     server.on("request", (req, res) => {
@@ -85,12 +88,17 @@ export async function loginLoopback({ issuer, clientId = "botz-cli", openBrowser
     code_verifier: verifier,
   });
   if (!exchanged.ok) throw new Error(exchanged.data.error || "token_exchange_failed");
-  saveTokens({ ...exchanged.data, issuer, clientId });
+  saveTokens({ ...exchanged.data, issuer, clientId, org: org || exchanged.data.org });
   return exchanged.data;
 }
 
-export async function loginDevice({ issuer, clientId = "botz-cli", onCode } = {}) {
-  const start = await postForm(new URL("/cli/device", issuer), { client_id: clientId });
+export async function loginDevice({ issuer, clientId = "botz-cli", onCode, org, email, scope } = {}) {
+  const start = await postForm(new URL("/cli/device", issuer), {
+    client_id: clientId,
+    ...(org ? { org } : {}),
+    ...(email ? { email } : {}),
+    ...(scope ? { scope } : {}),
+  });
   if (!start.ok) throw new Error(start.data.error || "device_start_failed");
   onCode?.(start.data);
   const interval = (start.data.interval || 5) * 1000;
@@ -103,7 +111,7 @@ export async function loginDevice({ issuer, clientId = "botz-cli", onCode } = {}
       client_id: clientId,
     });
     if (poll.ok) {
-      saveTokens({ ...poll.data, issuer, clientId });
+      saveTokens({ ...poll.data, issuer, clientId, org: org || poll.data.org });
       return poll.data;
     }
     if (poll.data.error === "authorization_pending") continue;
@@ -116,7 +124,24 @@ export async function loginDevice({ issuer, clientId = "botz-cli", onCode } = {}
   throw new Error("expired_token");
 }
 
+export async function clientCredentials({ issuer, clientId, clientSecret, scope } = {}) {
+  const id = clientId || process.env.BOTZ_CLIENT_ID;
+  const secret = clientSecret || process.env.BOTZ_CLIENT_SECRET;
+  if (!id || !secret) throw new Error("missing_client_credentials");
+  const exchanged = await postForm(new URL("/oauth/token", issuer), {
+    grant_type: "client_credentials",
+    client_id: id,
+    client_secret: secret,
+    ...(scope ? { scope } : {}),
+  });
+  if (!exchanged.ok) throw new Error(exchanged.data.error || "client_credentials_failed");
+  return exchanged.data;
+}
+
 export async function whoami({ issuer } = {}) {
+  if (process.env.BOTZ_API_KEY?.trim()) {
+    return { token: "api_key", org: process.env.BOTZ_ORG, project: process.env.BOTZ_PROJECT };
+  }
   const tokens = loadTokens();
   if (!tokens?.access_token) return null;
   const res = await fetch(new URL("/oauth/userinfo", issuer || tokens.issuer), {

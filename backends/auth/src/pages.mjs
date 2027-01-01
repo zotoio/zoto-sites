@@ -23,6 +23,7 @@ function layout({ title, body, user, store, tenantId, active, demo, cfg }) {
     }
     if (superadmin || isOrgAdmin(store, user, tenantId)) {
       nav.push(["Identity provider", "/identity", "identity"]);
+      nav.push(["Service clients", "/clients", "clients"]);
     }
     nav.push(["Audit log", "/audit", "audit"]);
     nav.push(["Docs", "/docs", "docs"]);
@@ -96,6 +97,9 @@ export function renderSignIn({ discovery, email, org, error, request, demo, gith
       ${request?.nonce ? `<input type="hidden" name="nonce" value="${esc(request.nonce)}"/>` : ""}
       ${request?.code_challenge ? `<input type="hidden" name="code_challenge" value="${esc(request.code_challenge)}"/>` : ""}
       ${request?.code_challenge_method ? `<input type="hidden" name="code_challenge_method" value="${esc(request.code_challenge_method)}"/>` : ""}
+      ${request?.scope ? `<input type="hidden" name="scope" value="${esc(request.scope)}"/>` : ""}
+      ${request?.next ? `<input type="hidden" name="next" value="${esc(request.next)}"/>` : ""}
+      ${request?.response_type ? `<input type="hidden" name="response_type" value="${esc(request.response_type)}"/>` : ""}
       ${(email || org) ? `<button class="primary" name="continue" value="1">Continue with ${esc(providerLabel)}</button>` : `<button class="primary" name="lookup" value="1">Continue</button>`}
       <div class="muted" style="text-align:center">or</div>
       <button name="provider" value="github">Continue with GitHub (default)</button>
@@ -327,8 +331,11 @@ const DOCS = [
   ["wizard-5", "7. Wizard step 5: Test sign-in", "wizard-5.png"],
   ["wizard-6", "8. Wizard step 6: Enable and roll back", "wizard-6.png"],
   ["cli", "9. CLI login", "docs-cli.png"],
-  ["ci", "10. CI and API keys", "docs-ci.png"],
-  ["troubleshooting", "11. Troubleshooting", "error-redirect.png"],
+  ["cli-commands", "10. CLI command reference", "docs-cli.png"],
+  ["ci", "11. CI and API keys", "docs-ci.png"],
+  ["client-credentials", "12. CI client credentials", "docs-ci.png"],
+  ["scopes", "13. OAuth scopes", "docs-cli.png"],
+  ["troubleshooting", "14. Troubleshooting", "error-redirect.png"],
 ];
 
 export function renderDocs(ctx, slug) {
@@ -337,7 +344,7 @@ export function renderDocs(ctx, slug) {
   const shot = page ? `/docs/screenshots/${page[2]}` : "";
   const body = page
     ? `<article class="docs card"><h1>${esc(page[1])}</h1>
-        <p>${docsCopy(page[0])}</p>
+        <div class="docs-copy">${docsCopy(page[0])}</div>
         <p><img src="${shot}" alt="${esc(page[1])} screenshot"/></p>
         <p><a href="/docs">All docs</a></p></article>`
     : `<div class="page-head"><div><h1>Docs</h1><div class="muted">Per-tenant providers, wizard, CLI login, CI keys.</div></div></div>
@@ -361,11 +368,65 @@ function docsCopy(slug) {
     "wizard-4": "Map groups or claims to org and project roles. Highest matching role wins per scope. Graph sync covers large group sets.",
     "wizard-5": "Run a test sign-in and read the result before enabling. Members stay on the current provider during the test.",
     "wizard-6": "Enable the provider. GitHub remains the rollback path and takes effect at the next sign-in.",
-    cli: "login opens the browser with a loopback callback. login --no-browser uses the device code. whoami, org use, project use and logout complete the set.",
-    ci: "CI keeps BOTZ_API_KEY or SWARM_TOKEN. No browser is required.",
-    troubleshooting: "Redirect URI mismatch, expired client secret, missing group claims, locked-out org admin: roll back to GitHub from the Identity provider card.",
+    cli: "<p><code>botz login</code> opens the browser with a loopback callback. If you are not signed in, auth.botz.ai shows the same tenant discovery as the website: work email or organisation slug, then GitHub when the domain or slug is unknown. <code>botz login --org acme</code> sends the org hint immediately. <code>botz login --no-browser</code> uses the device code. Tokens go to the OS keychain when it is available, otherwise <code>~/.config/botz/auth.json</code> mode 0600.</p>",
+    "cli-commands": `<p>Account commands for the unified Botz CLI:</p>
+      <ul>
+        <li><code>botz login [--no-browser] [--org &lt;org&gt;]</code> — sign in through auth.botz.ai</li>
+        <li><code>botz logout</code> — revoke the refresh token and clear the keychain or file store</li>
+        <li><code>botz whoami [--json]</code> — current user, org, project and granted sites</li>
+        <li><code>botz auth token</code> — print a fresh access token for scripts</li>
+        <li><code>botz org use &lt;org&gt;</code> / <code>botz project use &lt;project&gt;</code> — set context</li>
+        <li><code>botz context show</code> / <code>botz context use --org --project</code></li>
+      </ul>
+      <p>Never pass bearer tokens as command-line arguments. Extensions receive <code>BOTZ_AUTH_TOKEN</code> in the environment.</p>`,
+    ci: "<p>CI keeps <code>BOTZ_API_KEY</code> or <code>SWARM_TOKEN</code>. No browser is required. Those bearer keys stay valid for site APIs. Prefer OAuth client credentials when you want short-lived tokens bound to one organisation.</p>",
+    "client-credentials": `<p>Org admins create a confidential client on <a href="/clients">Service clients</a>. The secret is shown once and stored as a SHA-256 hash. Rotate or revoke the client from the same page; both actions are written to the audit log.</p>
+      <p>Exchange the credentials at <code>POST /oauth/token</code>:</p>
+      <pre>grant_type=client_credentials
+client_id=svc_…
+client_secret=…
+scope=analysis swarm</pre>
+      <p>The access token is limited to that organisation and the sites granted to the client. Optional site scopes only narrow those grants. In CI:</p>
+      <pre>BOTZ_CLIENT_CREDENTIALS=1
+BOTZ_CLIENT_ID=…
+BOTZ_CLIENT_SECRET=…</pre>
+      <p>Keep <code>BOTZ_API_KEY</code> for pipelines that have not moved to client credentials.</p>`,
+    scopes: "<p>Optional scopes <code>analysis</code>, <code>mcp</code>, <code>swarm</code> and <code>studio</code> map to the existing site grants. Access is still decided by roles and grants. A requested scope can only remove sites from the token; it cannot add a site the user or service client does not already have.</p>",
+    troubleshooting: "<p>Redirect URI mismatch, expired client secret, missing group claims, locked-out org admin: roll back to GitHub from the Identity provider card. A revoked or rotated service client secret returns <code>invalid_client</code>.</p>",
   };
   return copy[slug] || "";
+}
+
+export function renderClients(ctx, { createdSecret, createdId, rotated } = {}) {
+  const rows = Object.values(ctx.store.serviceClients || {})
+    .filter((client) => client.orgId === ctx.tenantId)
+    .map((client) => `<tr>
+      <td>${esc(client.name)}</td>
+      <td><code>${esc(client.clientId)}</code></td>
+      <td>${esc((client.sites || []).join(", ") || "none")}</td>
+      <td>${client.revoked ? "Revoked" : "Active"}</td>
+      <td>${client.revoked ? "" : `<form method="post" action="/clients/rotate" class="row"><input type="hidden" name="client_id" value="${esc(client.clientId)}"/><button>Rotate secret</button></form>
+        <form method="post" action="/clients/revoke" class="row"><input type="hidden" name="client_id" value="${esc(client.clientId)}"/><button>Revoke</button></form>`}</td>
+    </tr>`).join("");
+  const once = createdSecret
+    ? `<div class="banner-ok"><b>${rotated ? "Rotated secret" : "Client secret"} for ${esc(createdId)}</b>
+        <div>Copy this secret now. It is stored hashed and will not be shown again.</div>
+        <pre>${esc(createdSecret)}</pre></div>`
+    : "";
+  return layout({
+    ...ctx,
+    title: "Service clients",
+    active: "clients",
+    body: `<div class="page-head"><div><h1>Service clients</h1><div class="muted">Confidential OAuth clients for CI. Tokens stay inside this organisation and the sites you grant.</div></div></div>
+      ${once}
+      <form class="card" method="post" action="/clients">
+        <label>Name<input name="name" placeholder="github-actions" required/></label>
+        <div class="muted">Sites</div>
+        <div class="site-checks">${SITES.map((s) => `<label class="site-check"><input type="checkbox" name="${s}"/> ${s}</label>`).join("")}</div>
+        <button class="primary">Create client</button>
+      </form>
+      <table data-zs-sortable><thead><tr><th>Name</th><th>Client ID</th><th>Sites</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table>`,
+  });
 }
 
 export function renderDevice(ctx, { error, approved, userCode } = {}) {

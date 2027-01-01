@@ -73,7 +73,7 @@ export function consumeCode(store, code) {
   return row;
 }
 
-export function issueTokens(cfg, store, { user, tenantId, clientId, nonce, sites, roles }) {
+export function issueTokens(cfg, store, { user, tenantId, clientId, nonce, sites, roles, scope }) {
   const access = randomToken(32);
   const refresh = randomToken(32);
   store.access[sha256(access)] = {
@@ -83,15 +83,58 @@ export function issueTokens(cfg, store, { user, tenantId, clientId, nonce, sites
     sites,
     roles,
     nonce,
+    scope: scope || "",
     exp: Date.now() + cfg.accessTtlMs,
   };
   store.refresh[sha256(refresh)] = {
     userId: user.id,
     tenantId,
     clientId,
+    scope: scope || "",
     exp: Date.now() + cfg.refreshTtlMs,
   };
   return { access, refresh };
+}
+
+export function issueServiceToken(cfg, store, { client, sites, scope }) {
+  const access = randomToken(32);
+  store.access[sha256(access)] = {
+    kind: "client_credentials",
+    userId: `client:${client.clientId}`,
+    tenantId: client.orgId,
+    clientId: client.clientId,
+    sites,
+    roles: { orgRole: "service", projects: {} },
+    scope: scope || "",
+    exp: Date.now() + cfg.accessTtlMs,
+  };
+  return { access };
+}
+
+export function tokenProfile(cfg, store, row) {
+  if (!row) return null;
+  if (row.kind === "client_credentials") {
+    const client = store.serviceClients?.[row.clientId];
+    if (!client || client.revoked) return null;
+    const sites = (row.sites || []).filter((site) => (client.sites || []).includes(site));
+    return {
+      sub: row.userId,
+      client_id: row.clientId,
+      org: row.tenantId,
+      orgRole: "service",
+      sites,
+      scope: row.scope || sites.join(" "),
+      token_type: "client_credentials",
+    };
+  }
+  const user = store.users[row.userId];
+  if (!user) return null;
+  const profile = publicUser(cfg, store, user, row.tenantId);
+  if (Array.isArray(row.sites)) {
+    profile.sites = (profile.sites || []).filter((site) => row.sites.includes(site));
+  }
+  if (row.scope) profile.scope = row.scope;
+  return profile;
 }
 
 export function logAudit(store, actor, tenantId, action, detail = {}) {

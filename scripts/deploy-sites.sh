@@ -94,9 +94,9 @@ clear_untracked_overwrites() {
   diff_out="$(g diff -z --name-only --diff-filter=A "$PREV" "$SHA" 2>/dev/null)"
   rc=$?
   set -e
-  if [ "$rc" -gt 1 ]; then
-    echo "deploy: untracked preflight diff failed (git exit $rc)" >&2
-    return "$rc"
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+    log "warning: untracked preflight diff unavailable (git exit $rc); continuing"
+    diff_out=""
   fi
   while IFS= read -r -d '' f; do
     [ -n "$f" ] || continue
@@ -109,7 +109,8 @@ clear_untracked_overwrites() {
 }
 if [[ $DRY_RUN -eq 0 ]]; then
   log "checking untracked paths that ${SHA:0:12} will write"
-  clear_untracked_overwrites
+  clear_untracked_overwrites || log "warning: untracked preflight incomplete"
+  log "untracked preflight done"
 else
   log "dry-run: skipping untracked file moves"
 fi

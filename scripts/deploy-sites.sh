@@ -89,6 +89,15 @@ restore_untracked_overwrites() {
   done < <($SUDO -u "$OWNER" find "$UNTRACKED_BACKUP" -type f -printf '%P\0')
 }
 clear_untracked_overwrites() {
+  local diff_out rc
+  set +e
+  diff_out="$(g diff -z --name-only --diff-filter=A "$PREV" "$SHA" 2>/dev/null)"
+  rc=$?
+  set -e
+  if [ "$rc" -gt 1 ]; then
+    echo "deploy: untracked preflight diff failed (git exit $rc)" >&2
+    return "$rc"
+  fi
   while IFS= read -r -d '' f; do
     [ -n "$f" ] || continue
     if [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; then
@@ -96,7 +105,7 @@ clear_untracked_overwrites() {
       $SUDO -u "$OWNER" mv "$ROOT/$f" "$UNTRACKED_BACKUP/$f"
       log "moved untracked $f aside for checkout"
     fi
-  done < <(g diff -z --name-only --diff-filter=A "$PREV" "$SHA" 2>/dev/null || true)
+  done <<<"$diff_out"
 }
 if [[ $DRY_RUN -eq 0 ]]; then
   log "checking untracked paths that ${SHA:0:12} will write"

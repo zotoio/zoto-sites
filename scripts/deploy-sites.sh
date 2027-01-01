@@ -108,9 +108,13 @@ fi
 if [[ $DRY_RUN -eq 1 ]]; then
   log "dry-run: would fast-forward to ${SHA:0:12} (skipping git merge)"
 else
-  if ! g merge --ff-only --quiet "$SHA"; then
+  CUR_HEAD="$(g rev-parse HEAD)"
+  if [ "$CUR_HEAD" = "$SHA" ]; then
+    log "checkout already at ${SHA:0:12}"
+  elif ! g merge --ff-only --quiet "$SHA"; then
     restore_untracked_overwrites
-    echo "deploy: fast-forward to ${SHA:0:12} failed" >&2
+    echo "deploy: fast-forward ${CUR_HEAD:0:12} -> ${SHA:0:12} failed" >&2
+    g status --short --untracked-files=no >&2 || true
     exit 7
   fi
 fi

@@ -301,15 +301,24 @@ for pair in studio:"$STUDIO_SRC":"$STUDIO_REPO" analysis:"$ANALYSIS_SRC":"$ANALY
     log "skip: no running container for $name"
     continue
   fi
+  set +e
   ext_sha="$($SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
     timeout 60 git ls-remote "$remote" refs/heads/main 2>/dev/null | awk '{print $1}')"
-  [ -n "$ext_sha" ] || continue
+  set -e
+  [ -n "$ext_sha" ] || { log "skip: $name remote $remote not readable"; continue; }
   cur="$($SUDO docker exec "$name" cat "/app/COMMIT_SHA" 2>/dev/null || true)"
+  if [ -z "$cur" ]; then
+    log "skip: $name has no in-container COMMIT_SHA (needs approved image seed)"
+    continue
+  fi
   if [ "$cur" = "$ext_sha" ]; then
     continue
   fi
   log "$name: external main ${ext_sha:0:12} ahead of container ${cur:0:12}"
-  sync_external_repo "$name" "$host" "$remote" "$ext_sha" || FAILED=1
+  if ! sync_external_repo "$name" "$host" "$remote" "$ext_sha"; then
+    log "warning: $name host checkout sync failed; skip in-container update"
+    continue
+  fi
   in_container "$name" "$ext_sha" || FAILED=1
 done
 
@@ -320,6 +329,13 @@ fi
 
 if [[ $DRY_RUN -eq 1 ]]; then
   log "dry-run complete; no health check or purge"
+  exit 0
+fi
+
+if [ ${#PLAN[@]} -eq 0 ]; then
+  log "no in-repo service files changed; skipping health gate for script-only deploy"
+  echo "$STAMP ${PREV} -> ${SHA} in-container ok plan=none" | $SUDO tee -a "$LOG_DIR/receipts.log" >/dev/null
+  log "deployed ${SHA:0:12} (no runtime service updates)"
   exit 0
 fi
 

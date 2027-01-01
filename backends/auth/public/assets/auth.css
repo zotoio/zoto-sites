@@ -30,6 +30,11 @@ th { color: var(--zs-color-text-secondary); font-size: 0.7rem; text-transform: u
 .banner-ok { border: 1px solid color-mix(in srgb, var(--zs-color-status-pass) 40%, transparent); background: var(--zs-color-status-pass-fill); border-radius: 8px; padding: 10px; }
 .banner-err { border: 1px solid color-mix(in srgb, var(--zs-color-status-fail) 40%, transparent); background: var(--zs-color-status-fail-fill); border-radius: 8px; padding: 10px; }
 .docs img { max-width: 100%; border: 1px solid var(--zs-color-border-subtle); border-radius: 8px; }
+.docs-copy pre, .banner-ok pre { overflow: auto; background: var(--zs-color-bg-sunken); border-radius: 6px; padding: 8px 10px; }
+.docs-copy ul { padding-left: 1.2rem; }
+.site-checks { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+label.site-check { flex-direction: row; align-items: center; gap: 6px; font-weight: 500; }
+label.site-check input { width: auto; }
 .mono { font-family: var(--zs-font-mono); }
 .top-user { position: relative; }
 [data-zs-user-menu] { position: absolute; right: 0; top: 36px; background: var(--zs-color-bg-raised); border: 1px solid var(--zs-color-border-subtle); border-radius: 8px; padding: 6px; min-width: 140px; z-index: 5; }

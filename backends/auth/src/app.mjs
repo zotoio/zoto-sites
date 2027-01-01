@@ -28,6 +28,14 @@ import {
   readTenantCookie,
 } from "./cookies.mjs";
 import { activeProviderFor, discoverTenant, publicDiscovery } from "./discovery.mjs";
+import { narrowSites, scopesSupported } from "./scopes.mjs";
+import {
+  authenticateServiceClient,
+  createServiceClient,
+  revokeServiceClient,
+  rotateServiceClient,
+  serviceClientSites,
+} from "./service-clients.mjs";
 import {
   allowedCliRedirect,
   clientRedirectOk,
@@ -40,17 +48,20 @@ import {
 import {
   consumeCode,
   issueAuthCode,
+  issueServiceToken,
   issueTokens,
   logAudit,
   openSession,
   publicUser,
   sessionUser,
+  tokenProfile,
   upsertUserFromClaims,
 } from "./identity.mjs";
 import { mapRoles } from "./mapping.mjs";
 import {
   renderAccess,
   renderAudit,
+  renderClients,
   renderDashboard,
   renderDevice,
   renderDocs,
@@ -60,7 +71,7 @@ import {
   renderSignIn,
   renderWizard,
 } from "./pages.mjs";
-import { canConfigureProvider, grantedSites, isSuperadmin, providerAllowed } from "./policy.mjs";
+import { canConfigureProvider, grantedSites, isOrgAdmin, isSuperadmin, providerAllowed } from "./policy.mjs";
 import { exchangeGitHub, githubAuthorizeUrl } from "./providers/github.mjs";
 import { entraAuthorizeUrl, exchangeEntra, loadOidcDiscovery } from "./providers/entra.mjs";
 import { exchangeOidc, oidcAuthorizeUrl } from "./providers/oidc.mjs";
@@ -84,6 +95,7 @@ export function createAuthApp(overrides = {}) {
   }
   const jwtKey = loadOrCreateJwtKey(cfg);
   const fetchImpl = overrides.fetchImpl || fetch;
+  const clientFlash = new Map();
 
   function storeNow() {
     const store = loadStore(cfg.dataDir);
@@ -249,6 +261,7 @@ export function createAuthApp(overrides = {}) {
         nonce: flow.nonce,
         userId: user.id,
         tenantId: tenant.id,
+        scope: flow.scope || "",
       });
       saveStore(cfg.dataDir, store);
       const next = new URL(flow.redirectUri);
@@ -273,12 +286,16 @@ export function createAuthApp(overrides = {}) {
         nonce: flow.nonce,
         userId: user.id,
         tenantId: tenant.id,
+        scope: flow.scope || "",
       });
       saveStore(cfg.dataDir, store);
       const next = new URL(flow.redirectUri);
       next.searchParams.set("code", authCode);
       if (flow.state) next.searchParams.set("state", flow.state);
       return redirect(res, next.toString(), headers);
+    }
+    if (saved.flow?.next && safeNextPath(saved.flow.next)) {
+      return redirect(res, saved.flow.next, headers);
     }
     return redirect(res, "/dashboard", headers);
   }
@@ -338,7 +355,9 @@ export function createAuthApp(overrides = {}) {
         end_session_endpoint: `${cfg.publicOrigin}/sso/logout`,
         revocation_endpoint: `${cfg.publicOrigin}/oauth/revoke`,
         response_types_supported: ["code"],
-        grant_types_supported: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
+        grant_types_supported: ["authorization_code", "refresh_token", "client_credentials", "urn:ietf:params:oauth:grant-type:device_code"],
+        scopes_supported: scopesSupported(),
+        token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
         code_challenge_methods_supported: ["S256"],
         subject_types_supported: ["public"],
         id_token_signing_alg_values_supported: ["RS256"],
@@ -353,7 +372,7 @@ export function createAuthApp(overrides = {}) {
       const org = url.searchParams.get("org") || "";
       const demoUser = url.searchParams.get("demo");
       if (cfg.demo && demoUser) {
-        return demoLogin(res, store, demoUser);
+        return demoLogin(res, store, demoUser, Object.fromEntries(url.searchParams.entries()));
       }
       const request = Object.fromEntries(url.searchParams.entries());
       const flowError = loginFlowError(store, request);
@@ -376,18 +395,7 @@ export function createAuthApp(overrides = {}) {
         return startProvider(req, res, store, {
           tenant: discovery.tenant,
           provider,
-          flow: request.client_id
-            ? {
-                oidc: {
-                  clientId: request.client_id,
-                  redirectUri: request.redirect_uri,
-                  challenge: request.code_challenge,
-                  nonce: request.nonce,
-                  state: request.state,
-                  site: request.client_id,
-                },
-              }
-            : {},
+          flow: loginFlowFromRequest(request),
         });
       }
       return html(res, 200, renderSignIn({
@@ -443,6 +451,7 @@ export function createAuthApp(overrides = {}) {
           nonce: q.nonce,
           userId: ctxUser.user.id,
           tenantId: ctxUser.tenantId,
+          scope: q.scope || "",
         });
         saveStore(cfg.dataDir, store);
         const next = new URL(q.redirect_uri);
@@ -469,6 +478,7 @@ export function createAuthApp(overrides = {}) {
           nonce: q.nonce,
           userId: ctxUser.user.id,
           tenantId: ctxUser.tenantId,
+          scope: q.scope || "",
         });
         saveStore(cfg.dataDir, store);
         const next = new URL(q.redirect_uri);
@@ -476,25 +486,24 @@ export function createAuthApp(overrides = {}) {
         next.searchParams.set("state", q.state);
         return redirect(res, next.toString());
       }
-      const discovery = discoverTenant(store, {});
-      return startProvider(req, res, store, {
-        tenant: discovery.tenant || Object.values(store.tenants)[0],
-        provider: "github",
-        flow: {
-          cli: {
-            clientId: q.client_id || "botz-cli",
-            redirectUri: q.redirect_uri,
-            challenge: q.code_challenge,
-            nonce: q.nonce,
-            state: q.state,
-          },
-        },
-      });
+      if (q.email || q.org) {
+        const visible = publicDiscovery(store, { email: q.email, org: q.org });
+        const discovery = discoverTenant(store, { email: q.email, org: q.org });
+        const provider = visible.matched ? activeProviderFor(discovery.tenant) : "github";
+        return startProvider(req, res, store, {
+          tenant: discovery.tenant || Object.values(store.tenants)[0],
+          provider,
+          flow: { cli: cliFlowFromQuery(q) },
+        });
+      }
+      const login = new URL("/login", cfg.publicOrigin);
+      for (const [k, v] of Object.entries(q)) login.searchParams.set(k, v);
+      return redirect(res, login.pathname + login.search);
     }
 
     if (req.method === "POST" && url.pathname === "/oauth/token") {
       const body = parseBody(req, await readBody(req));
-      return tokenEndpoint(res, store, body);
+      return tokenEndpoint(req, res, store, body);
     }
     if (req.method === "POST" && url.pathname === "/cli/device") {
       const body = parseBody(req, await readBody(req));
@@ -504,6 +513,9 @@ export function createAuthApp(overrides = {}) {
         device,
         userCode,
         clientId: body.client_id || "botz-cli",
+        org: body.org || "",
+        email: body.email || "",
+        scope: body.scope || "",
         status: "pending",
         interval: cfg.deviceIntervalSec,
         exp: Date.now() + cfg.deviceTtlMs,
@@ -522,8 +534,9 @@ export function createAuthApp(overrides = {}) {
       const token = bearer(req);
       const row = store.access[sha256(token)];
       if (!row || row.exp < Date.now()) return send(res, 401, { error: "invalid_token" });
-      const user = store.users[row.userId];
-      return send(res, 200, publicUser(cfg, store, user, row.tenantId));
+      const profile = tokenProfile(cfg, store, row);
+      if (!profile) return send(res, 401, { error: "invalid_token" });
+      return send(res, 200, profile);
     }
     if (req.method === "POST" && url.pathname === "/oauth/introspect") {
       const body = parseBody(req, await readBody(req));
@@ -532,8 +545,9 @@ export function createAuthApp(overrides = {}) {
       if (jwt) return send(res, 200, { active: true, ...jwt });
       const row = store.access[sha256(token)];
       if (!row || row.exp < Date.now()) return send(res, 200, { active: false });
-      const user = store.users[row.userId];
-      return send(res, 200, { active: true, ...publicUser(cfg, store, user, row.tenantId) });
+      const profile = tokenProfile(cfg, store, row);
+      if (!profile) return send(res, 200, { active: false });
+      return send(res, 200, { active: true, ...profile });
     }
     if (req.method === "POST" && url.pathname === "/oauth/revoke") {
       const body = parseBody(req, await readBody(req));
@@ -552,8 +566,18 @@ export function createAuthApp(overrides = {}) {
     }
 
     // Authenticated UI
-    const needsAuth = ["/dashboard", "/iam", "/identity", "/access-requests", "/audit", "/device"].some((p) => url.pathname === p || url.pathname.startsWith(`${p}/`));
-    if (needsAuth && !ctxUser) return redirect(res, "/login");
+    const needsAuth = ["/dashboard", "/iam", "/identity", "/access-requests", "/audit", "/device", "/clients"].some((p) => url.pathname === p || url.pathname.startsWith(`${p}/`));
+    if (needsAuth && !ctxUser) {
+      const login = new URL("/login", cfg.publicOrigin);
+      const next = `${url.pathname}${url.search}`;
+      if (safeNextPath(next)) login.searchParams.set("next", next);
+      const pendingDevice = Object.values(store.device || {}).find((row) => row.status === "pending" && (row.org || row.email));
+      if (url.pathname === "/device" && pendingDevice) {
+        if (pendingDevice.org) login.searchParams.set("org", pendingDevice.org);
+        if (pendingDevice.email) login.searchParams.set("email", pendingDevice.email);
+      }
+      return redirect(res, login.pathname + login.search);
+    }
 
     const pageCtx = ctxUser
       ? { cfg, store, user: ctxUser.user, tenantId: url.searchParams.get("org") && isSuperadmin(cfg, ctxUser.user) ? url.searchParams.get("org") : ctxUser.tenantId, demo: cfg.demo }
@@ -637,6 +661,59 @@ export function createAuthApp(overrides = {}) {
       saveStore(cfg.dataDir, store);
       return redirect(res, "/access-requests");
     }
+    if (req.method === "GET" && url.pathname === "/clients") {
+      if (!isOrgAdmin(store, ctxUser.user, ctxUser.tenantId) && !isSuperadmin(cfg, ctxUser.user)) {
+        return html(res, 403, renderError("Org admin only", pageCtx));
+      }
+      const flash = clientFlash.get(ctxUser.session.sid);
+      if (flash) clientFlash.delete(ctxUser.session.sid);
+      return html(res, 200, renderClients(pageCtx, flash || {}));
+    }
+    if (req.method === "POST" && url.pathname === "/clients") {
+      if (!isOrgAdmin(store, ctxUser.user, ctxUser.tenantId) && !isSuperadmin(cfg, ctxUser.user)) {
+        return html(res, 403, renderError("Org admin only", pageCtx));
+      }
+      const body = parseBody(req, await readBody(req));
+      const created = createServiceClient(store, {
+        orgId: ctxUser.tenantId,
+        name: body.name,
+        sites: ["analysis", "mcp", "swarm", "studio"].filter((site) => body[site]),
+        createdBy: ctxUser.user.login,
+      });
+      logAudit(store, ctxUser.user.login, ctxUser.tenantId, "client.create", {
+        clientId: created.client.clientId,
+        sites: created.client.sites,
+      });
+      saveStore(cfg.dataDir, store);
+      clientFlash.set(ctxUser.session.sid, { createdSecret: created.secret, createdId: created.client.clientId });
+      return redirect(res, "/clients");
+    }
+    if (req.method === "POST" && url.pathname === "/clients/rotate") {
+      if (!isOrgAdmin(store, ctxUser.user, ctxUser.tenantId) && !isSuperadmin(cfg, ctxUser.user)) {
+        return html(res, 403, renderError("Org admin only", pageCtx));
+      }
+      const body = parseBody(req, await readBody(req));
+      const client = store.serviceClients[body.client_id];
+      if (!client || client.orgId !== ctxUser.tenantId) return html(res, 404, renderError("Unknown client", pageCtx));
+      const rotated = rotateServiceClient(store, client.clientId);
+      if (!rotated) return html(res, 400, renderError("Client is revoked", pageCtx));
+      logAudit(store, ctxUser.user.login, ctxUser.tenantId, "client.rotate", { clientId: client.clientId });
+      saveStore(cfg.dataDir, store);
+      clientFlash.set(ctxUser.session.sid, { createdSecret: rotated.secret, createdId: client.clientId, rotated: true });
+      return redirect(res, "/clients");
+    }
+    if (req.method === "POST" && url.pathname === "/clients/revoke") {
+      if (!isOrgAdmin(store, ctxUser.user, ctxUser.tenantId) && !isSuperadmin(cfg, ctxUser.user)) {
+        return html(res, 403, renderError("Org admin only", pageCtx));
+      }
+      const body = parseBody(req, await readBody(req));
+      const client = store.serviceClients[body.client_id];
+      if (!client || client.orgId !== ctxUser.tenantId) return html(res, 404, renderError("Unknown client", pageCtx));
+      revokeServiceClient(store, client.clientId);
+      logAudit(store, ctxUser.user.login, ctxUser.tenantId, "client.revoke", { clientId: client.clientId });
+      saveStore(cfg.dataDir, store);
+      return redirect(res, "/clients");
+    }
     if (req.method === "GET" && url.pathname === "/audit") return html(res, 200, renderAudit(pageCtx));
     if (req.method === "GET" && url.pathname === "/device") return html(res, 200, renderDevice(pageCtx));
     if (req.method === "POST" && url.pathname === "/device") {
@@ -668,17 +745,36 @@ export function createAuthApp(overrides = {}) {
     return send(res, 404, { error: "not_found" });
   }
 
-  function demoLogin(res, store, who) {
+  function demoLogin(res, store, who, request = {}) {
     const user = Object.values(store.users).find((u) => u.login === who);
     if (!user) return send(res, 404, { error: "unknown_demo_user" });
     const tenant = store.tenants[user.orgId];
     const session = openSession(cfg, store, user, tenant);
     logAudit(store, user.login, tenant.id, "signin.demo");
     saveStore(cfg.dataDir, store);
-    return redirect(res, "/dashboard", setSessionHeaders(session, tenant.id));
+    const headers = setSessionHeaders(session, tenant.id);
+    const flow = loginFlowFromRequest(request);
+    if (flow.cli?.redirectUri && allowedCliRedirect(flow.cli.redirectUri)) {
+      const authCode = issueAuthCode(store, cfg, {
+        clientId: flow.cli.clientId,
+        redirectUri: flow.cli.redirectUri,
+        challenge: flow.cli.challenge,
+        nonce: flow.cli.nonce,
+        userId: user.id,
+        tenantId: tenant.id,
+        scope: flow.cli.scope || "",
+      });
+      saveStore(cfg.dataDir, store);
+      const next = new URL(flow.cli.redirectUri);
+      next.searchParams.set("code", authCode);
+      if (flow.cli.state) next.searchParams.set("state", flow.cli.state);
+      return redirect(res, next.toString(), headers);
+    }
+    if (flow.next && safeNextPath(flow.next)) return redirect(res, flow.next, headers);
+    return redirect(res, "/dashboard", headers);
   }
 
-  function tokenEndpoint(res, store, body) {
+  function tokenEndpoint(req, res, store, body) {
     if (body.grant_type === "authorization_code") {
       const row = consumeCode(store, body.code);
       if (!row) {
@@ -694,13 +790,15 @@ export function createAuthApp(overrides = {}) {
         return send(res, 400, { error: "invalid_grant" });
       }
       const user = store.users[row.userId];
+      const scope = body.scope || row.scope || "";
       const tokens = issueTokens(cfg, store, {
         user,
         tenantId: row.tenantId,
         clientId: row.clientId,
         nonce: row.nonce,
-        sites: grantedSites(store, user, row.tenantId),
+        sites: narrowSites(grantedSites(store, user, row.tenantId), scope),
         roles: store.memberships[`${user.id}:${row.tenantId}`],
+        scope,
       });
       const now = Math.floor(Date.now() / 1000);
       const idToken = signJwt(jwtKey, {
@@ -721,6 +819,7 @@ export function createAuthApp(overrides = {}) {
         id_token: idToken,
         token_type: "Bearer",
         expires_in: 3600,
+        scope: scope || undefined,
       });
     }
     if (body.grant_type === "refresh_token") {
@@ -732,9 +831,16 @@ export function createAuthApp(overrides = {}) {
         return send(res, 400, { error: "invalid_grant" });
       }
       const user = store.users[row.userId];
-      const tokens = issueTokens(cfg, store, { user, tenantId: row.tenantId, clientId: row.clientId, sites: grantedSites(store, user, row.tenantId) });
+      const scope = body.scope || row.scope || "";
+      const tokens = issueTokens(cfg, store, {
+        user,
+        tenantId: row.tenantId,
+        clientId: row.clientId,
+        sites: narrowSites(grantedSites(store, user, row.tenantId), scope),
+        scope,
+      });
       saveStore(cfg.dataDir, store);
-      return send(res, 200, { access_token: tokens.access, refresh_token: tokens.refresh, token_type: "Bearer", expires_in: 3600 });
+      return send(res, 200, { access_token: tokens.access, refresh_token: tokens.refresh, token_type: "Bearer", expires_in: 3600, scope: scope || undefined });
     }
     if (body.grant_type === "urn:ietf:params:oauth:grant-type:device_code") {
       const row = store.device[sha256(String(body.device_code || ""))];
@@ -742,11 +848,38 @@ export function createAuthApp(overrides = {}) {
       if (row.exp < Date.now()) return send(res, 400, { error: "expired_token" });
       if (row.status !== "approved") return send(res, 400, { error: "authorization_pending" });
       const user = store.users[row.userId];
-      const tokens = issueTokens(cfg, store, { user, tenantId: row.tenantId, clientId: row.clientId, sites: grantedSites(store, user, row.tenantId) });
+      const scope = row.scope || "";
+      const tokens = issueTokens(cfg, store, {
+        user,
+        tenantId: row.tenantId,
+        clientId: row.clientId,
+        sites: narrowSites(grantedSites(store, user, row.tenantId), scope),
+        scope,
+      });
       delete store.device[sha256(body.device_code)];
       logAudit(store, user.login, row.tenantId, "cli.device.token");
       saveStore(cfg.dataDir, store);
-      return send(res, 200, { access_token: tokens.access, refresh_token: tokens.refresh, token_type: "Bearer", expires_in: 3600 });
+      return send(res, 200, { access_token: tokens.access, refresh_token: tokens.refresh, token_type: "Bearer", expires_in: 3600, scope: scope || undefined });
+    }
+    if (body.grant_type === "client_credentials") {
+      const creds = clientCredentialsFrom(req, body);
+      const client = authenticateServiceClient(store, creds.clientId, creds.clientSecret);
+      if (!client) {
+        logAudit(store, creds.clientId || "unknown", "", "token.client_credentials.denied");
+        saveStore(cfg.dataDir, store);
+        return send(res, 401, { error: "invalid_client" });
+      }
+      const scope = body.scope || "";
+      const sites = serviceClientSites(client, scope);
+      const tokens = issueServiceToken(cfg, store, { client, sites, scope });
+      logAudit(store, client.clientId, client.orgId, "token.client_credentials", { sites, scope });
+      saveStore(cfg.dataDir, store);
+      return send(res, 200, {
+        access_token: tokens.access,
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope: sites.join(" "),
+      });
     }
     return send(res, 400, { error: "unsupported_grant_type" });
   }
@@ -888,6 +1021,58 @@ function loginFlowError(store, request) {
   }
   if (!clientRedirectOk(store, request.client_id, request.redirect_uri)) return "redirect_uri not allowed";
   return "";
+}
+
+function loginFlowFromRequest(request) {
+  if (request.client_id && allowedCliRedirect(request.redirect_uri)) {
+    return { cli: cliFlowFromQuery(request), next: request.next };
+  }
+  if (request.client_id) {
+    return {
+      oidc: {
+        clientId: request.client_id,
+        redirectUri: request.redirect_uri,
+        challenge: request.code_challenge,
+        nonce: request.nonce,
+        state: request.state,
+        site: request.client_id,
+        scope: request.scope || "",
+      },
+      next: request.next,
+    };
+  }
+  if (request.next && safeNextPath(request.next)) return { next: request.next };
+  return {};
+}
+
+function cliFlowFromQuery(q) {
+  return {
+    clientId: q.client_id || "botz-cli",
+    redirectUri: q.redirect_uri,
+    challenge: q.code_challenge,
+    nonce: q.nonce,
+    state: q.state,
+    scope: q.scope || "",
+  };
+}
+
+function safeNextPath(value) {
+  const path = String(value || "");
+  return path.startsWith("/") && !path.startsWith("//") && !path.includes("://");
+}
+
+function clientCredentialsFrom(req, body) {
+  const header = String(req.headers.authorization || "");
+  if (header.startsWith("Basic ")) {
+    try {
+      const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
+      const idx = decoded.indexOf(":");
+      if (idx > 0) return { clientId: decoded.slice(0, idx), clientSecret: decoded.slice(idx + 1) };
+    } catch {
+      return { clientId: "", clientSecret: "" };
+    }
+  }
+  return { clientId: body.client_id || "", clientSecret: body.client_secret || "" };
 }
 
 function draftFingerprint(wiz) {

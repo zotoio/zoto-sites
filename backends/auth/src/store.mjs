@@ -15,6 +15,7 @@ const EMPTY = () => ({
   access: {},
   device: {},
   clients: {},
+  serviceClients: {},
   audit: [],
   wizard: {},
 });

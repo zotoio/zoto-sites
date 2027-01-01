@@ -98,7 +98,7 @@ jobs:
             # Run the deploy script from the target commit, so the pipeline always uses the reviewed version.
             DEPLOY_SCRIPTS="/tmp/zoto-deploy-${DEPLOY_SHA:0:12}"
             mkdir -p "$DEPLOY_SCRIPTS"
-            for f in deploy-sites.sh deploy-in-container.py deploy-services.manifest.json deploy-plan.py deploy-purge-cloudflare.sh; do
+            for f in deploy-sites.sh deploy-in-container.py deploy-service-manifest deploy-plan.py deploy-purge-cloudflare.sh; do
               sudo -n -u "$OWNER" git show "$DEPLOY_SHA:scripts/$f" > "$DEPLOY_SCRIPTS/$f"
             done
             chmod +x "$DEPLOY_SCRIPTS"/*.sh "$DEPLOY_SCRIPTS"/*.py

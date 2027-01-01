@@ -53,7 +53,7 @@ class DeploySitesPolicyTests(unittest.TestCase):
     def test_manifest_loads(self):
         import json
 
-        data = json.loads((ROOT / "deploy-services.manifest.json").read_text())
+        data = json.loads((ROOT / "deploy-service-manifest").read_text())
         self.assertIn("botz", data["services"])
         self.assertIn("nginx", data["services"])
 

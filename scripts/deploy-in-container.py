@@ -34,7 +34,7 @@ def eprint(*a):
 
 
 ROOT = Path(__file__).resolve().parent.parent
-MANIFEST = Path(__file__).resolve().parent / "deploy-services.manifest.json"
+MANIFEST = Path(__file__).resolve().parent / "deploy-service-manifest"
 
 
 def load_manifest():

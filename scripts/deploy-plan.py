@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MANIFEST = Path(__file__).resolve().parent / "deploy-services.manifest.json"
+MANIFEST = Path(__file__).resolve().parent / "deploy-service-manifest"
 
 
 def git_diff_names(old: str, new: str) -> list[str]:

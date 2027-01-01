@@ -1,0 +1,97 @@
+{
+  "$schema": "internal",
+  "description": "In-container deploy mapping for zoto-sites stack services. Never docker build or recreate.",
+  "zoto_repo_id": "zoto-sites",
+  "services": {
+    "botz": {
+      "container": "botz",
+      "app_dir": "/home/root",
+      "zoto_watch": [
+        "backends/botz.ai/",
+        "scripts/backfill-editorials.mjs",
+        "scripts/backfill-image-variants.mjs",
+        "scripts/lib/backfillHttp.mjs"
+      ],
+      "health_path": "/",
+      "health_host": "botz.ai",
+      "restart": true
+    },
+    "nginx": {
+      "container": "nginx",
+      "app_dir": "/usr/share/nginx/html",
+      "kind": "nginx",
+      "zoto_watch": [
+        "www/",
+        "sites/",
+        "projects/",
+        "nginx-conf/",
+        "docker/nginx/",
+        "docker/nginx-entrypoint.sh",
+        "scripts/generate-nginx.js",
+        "scripts/lib/",
+        "scripts/nginx-ci-proxy-hosts.js"
+      ],
+      "health_path": "/",
+      "health_host": "botz.ai",
+      "reload_nginx": true
+    },
+    "today": {
+      "container": "today",
+      "app_dir": "/home/root",
+      "zoto_watch": ["backends/today.zoto.io/"],
+      "health_path": "/api/health",
+      "health_host": "today.zoto.io",
+      "restart": true
+    },
+    "discord": {
+      "container": "discord",
+      "app_dir": "/home/root",
+      "zoto_watch": ["backends/discord/"],
+      "health_docker_running": true,
+      "restart": true
+    },
+    "auth": {
+      "container": "auth",
+      "app_dir": "/app",
+      "zoto_watch": ["backends/auth/", "docs/screenshots/auth/"],
+      "health_path": "/health",
+      "health_host": "auth.botz.ai",
+      "restart": true
+    },
+    "studio": {
+      "container": "studio",
+      "app_dir": "/app",
+      "external_repo": {
+        "host_path": "backends/grok-agent-studio",
+        "default_remote": "git@github.com:zotoio/grok-agent-studio.git",
+        "branch": "main"
+      },
+      "zoto_watch": ["compose/projects/studio.yml"],
+      "health_path": "/api/health",
+      "health_host": "studio.botz.ai",
+      "restart": true,
+      "also_deploy_containers": ["studio-verify"]
+    },
+    "analysis": {
+      "container": "analysis",
+      "app_dir": "/app",
+      "external_repo": {
+        "host_path": "backends/model-analysis-tools",
+        "default_remote": "git@github.com:zotoio/model-analysis-tools.git",
+        "branch": "main"
+      },
+      "zoto_watch": ["compose/projects/analysis.yml"],
+      "health_path": "/health",
+      "health_host": "analysis.botz.ai",
+      "restart": true
+    }
+  },
+  "forbidden_deploy_patterns": [
+    "docker build",
+    "docker compose build",
+    "compose build",
+    "docker compose up",
+    "--build",
+    "docker compose up -d --build"
+  ]
+}

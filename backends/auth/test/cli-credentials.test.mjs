@@ -3,13 +3,16 @@ import assert from "node:assert/strict";
 import { withApp, cookieJar, req, pkcePair } from "./helpers.mjs";
 import { loadStore, saveStore, storePath } from "../src/store.mjs";
 import { readFileSync } from "node:fs";
-import { narrowSites } from "../src/scopes.mjs";
+import { boundScope, narrowSites } from "../src/scopes.mjs";
 import { hashClientSecret } from "../src/service-clients.mjs";
 
 test("site scopes only narrow existing grants", () => {
   assert.deepEqual(narrowSites(["analysis", "mcp", "swarm"], "analysis studio"), ["analysis"]);
   assert.deepEqual(narrowSites(["analysis"], ""), ["analysis"]);
   assert.deepEqual(narrowSites(["analysis"], "studio"), []);
+  assert.equal(boundScope("analysis", "swarm"), null);
+  assert.equal(boundScope("analysis swarm", "analysis"), "analysis");
+  assert.equal(boundScope("analysis", ""), "analysis");
 });
 
 test("unsigned CLI authorize uses login discovery instead of jumping to GitHub", async () => {
@@ -181,6 +184,131 @@ test("docs cover CLI commands and client credentials; API bearer keys stay on si
     const disco = await (await req(ctx.origin, "/.well-known/openid-configuration")).json();
     assert.ok(disco.grant_types_supported.includes("client_credentials"));
     assert.ok(disco.scopes_supported.includes("swarm"));
+  });
+});
+
+test("token exchange and refresh cannot widen the original site scope", async () => {
+  await withApp({}, async (ctx) => {
+    const jar = cookieJar();
+    await req(ctx.origin, "/login?demo=alex-admin", { jar });
+    const { verifier, challenge } = pkcePair();
+    const redirectUri = `${ctx.origin}/cb`;
+    const store = loadStore(ctx.dataDir);
+    store.clients.analysis.redirect_uris.push(redirectUri);
+    saveStore(ctx.dataDir, store);
+    const auth = await req(
+      ctx.origin,
+      `/oauth/authorize?client_id=analysis&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&code_challenge=${challenge}&code_challenge_method=S256&state=st&nonce=nn&scope=analysis`,
+      { jar },
+    );
+    const code = new URL(auth.headers.get("location")).searchParams.get("code");
+    const widened = await req(ctx.origin, "/oauth/token", {
+      method: "POST",
+      body: {
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        client_id: "analysis",
+        code_verifier: verifier,
+        scope: "swarm",
+      },
+    });
+    assert.equal(widened.status, 400);
+    assert.equal((await widened.json()).error, "invalid_scope");
+
+    const auth2 = await req(
+      ctx.origin,
+      `/oauth/authorize?client_id=analysis&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&code_challenge=${challenge}&code_challenge_method=S256&state=st&nonce=nn&scope=analysis`,
+      { jar },
+    );
+    const code2 = new URL(auth2.headers.get("location")).searchParams.get("code");
+    const issued = await req(ctx.origin, "/oauth/token", {
+      method: "POST",
+      body: {
+        grant_type: "authorization_code",
+        code: code2,
+        redirect_uri: redirectUri,
+        client_id: "analysis",
+        code_verifier: verifier,
+      },
+    });
+    const tokens = await issued.json();
+    const refreshWiden = await req(ctx.origin, "/oauth/token", {
+      method: "POST",
+      body: { grant_type: "refresh_token", refresh_token: tokens.refresh_token, scope: "swarm" },
+    });
+    assert.equal(refreshWiden.status, 400);
+    assert.equal((await refreshWiden.json()).error, "invalid_scope");
+    const refreshKeep = await req(ctx.origin, "/oauth/token", {
+      method: "POST",
+      body: { grant_type: "refresh_token", refresh_token: tokens.refresh_token },
+    });
+    assert.equal(refreshKeep.status, 200);
+    const next = await refreshKeep.json();
+    const info = await (await req(ctx.origin, "/oauth/userinfo", { headers: { authorization: `Bearer ${next.access_token}` } })).json();
+    assert.deepEqual(info.sites, ["analysis"]);
+  });
+});
+
+test("userinfo intersects token sites with current grants", async () => {
+  await withApp({}, async (ctx) => {
+    const jar = cookieJar();
+    await req(ctx.origin, "/login?demo=alex-admin", { jar });
+    const { verifier, challenge } = pkcePair();
+    const redirectUri = `${ctx.origin}/cb`;
+    const store = loadStore(ctx.dataDir);
+    store.clients.analysis.redirect_uris.push(redirectUri);
+    saveStore(ctx.dataDir, store);
+    const auth = await req(
+      ctx.origin,
+      `/oauth/authorize?client_id=analysis&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&code_challenge=${challenge}&code_challenge_method=S256&state=st&nonce=nn`,
+      { jar },
+    );
+    const code = new URL(auth.headers.get("location")).searchParams.get("code");
+    const issued = await req(ctx.origin, "/oauth/token", {
+      method: "POST",
+      body: {
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        client_id: "analysis",
+        code_verifier: verifier,
+      },
+    });
+    const tokens = await issued.json();
+    const before = await (await req(ctx.origin, "/oauth/userinfo", { headers: { authorization: `Bearer ${tokens.access_token}` } })).json();
+    assert.ok(before.sites.includes("analysis"));
+    const next = loadStore(ctx.dataDir);
+    next.grants["entra:alex@acme-partner.example:acme-partner"] = { sites: ["mcp"] };
+    saveStore(ctx.dataDir, next);
+    const after = await (await req(ctx.origin, "/oauth/userinfo", { headers: { authorization: `Bearer ${tokens.access_token}` } })).json();
+    assert.equal(after.sites.includes("analysis"), false);
+    assert.deepEqual(after.sites, ["mcp"]);
+  });
+});
+
+test("device login hints stay bound to the matching user code", async () => {
+  await withApp({ demo: false, sessionSecret: "test-session-secret-test-session-secret", secretsKey: "22".repeat(32) }, async (ctx) => {
+    const first = await (await req(ctx.origin, "/cli/device", {
+      method: "POST",
+      body: { client_id: "botz-cli", email: "alex@acme-partner.example", org: "acme-partner" },
+    })).json();
+    await req(ctx.origin, "/cli/device", {
+      method: "POST",
+      body: { client_id: "botz-cli", email: "other@northwind.example", org: "northwind" },
+    });
+    const bare = await req(ctx.origin, "/device");
+    assert.equal(bare.status, 302);
+    const bareLoc = new URL(bare.headers.get("location"), ctx.origin);
+    assert.equal(bareLoc.searchParams.get("email"), null);
+    assert.equal(bareLoc.searchParams.get("org"), null);
+
+    const matched = await req(ctx.origin, `/device?user_code=${encodeURIComponent(first.user_code)}`);
+    assert.equal(matched.status, 302);
+    const matchedLoc = new URL(matched.headers.get("location"), ctx.origin);
+    assert.equal(matchedLoc.searchParams.get("email"), "alex@acme-partner.example");
+    assert.equal(matchedLoc.searchParams.get("org"), "acme-partner");
+    assert.equal(first.verification_uri_complete.includes(first.user_code), true);
   });
 });
 

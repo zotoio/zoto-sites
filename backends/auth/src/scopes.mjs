@@ -18,6 +18,23 @@ export function narrowSites(granted, scope) {
   return allowed.filter((site) => requested.includes(site));
 }
 
+/**
+ * A later token request may keep or shrink the original authorization scope.
+ * It cannot add a site scope that the original grant left out.
+ * Returns null when the request tries to widen the original site scopes.
+ */
+export function boundScope(original, requested) {
+  const originalParts = parseScope(original);
+  const requestedParts = parseScope(requested);
+  if (!requestedParts.length) return originalParts.join(" ");
+  const originalSites = originalParts.filter((item) => SITE_SCOPES.includes(item));
+  const requestedSites = requestedParts.filter((item) => SITE_SCOPES.includes(item));
+  if (originalSites.length && requestedSites.some((site) => !originalSites.includes(site))) {
+    return null;
+  }
+  return requestedParts.join(" ");
+}
+
 export function scopesSupported() {
   return [...OIDC_SCOPES, ...SITE_SCOPES];
 }

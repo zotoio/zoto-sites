@@ -114,20 +114,25 @@ export function issueServiceToken(cfg, store, { client, sites, scope }) {
 export function tokenProfile(cfg, store, row) {
   if (!row) return null;
   if (row.kind === "client_credentials") {
+    const client = store.serviceClients?.[row.clientId];
+    if (!client || client.revoked) return null;
+    const sites = (row.sites || []).filter((site) => (client.sites || []).includes(site));
     return {
       sub: row.userId,
       client_id: row.clientId,
       org: row.tenantId,
       orgRole: "service",
-      sites: row.sites || [],
-      scope: row.scope || (row.sites || []).join(" "),
+      sites,
+      scope: row.scope || sites.join(" "),
       token_type: "client_credentials",
     };
   }
   const user = store.users[row.userId];
   if (!user) return null;
   const profile = publicUser(cfg, store, user, row.tenantId);
-  if (Array.isArray(row.sites)) profile.sites = row.sites;
+  if (Array.isArray(row.sites)) {
+    profile.sites = (profile.sites || []).filter((site) => row.sites.includes(site));
+  }
   if (row.scope) profile.scope = row.scope;
   return profile;
 }

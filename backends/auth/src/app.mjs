@@ -28,7 +28,7 @@ import {
   readTenantCookie,
 } from "./cookies.mjs";
 import { activeProviderFor, discoverTenant, publicDiscovery } from "./discovery.mjs";
-import { narrowSites, scopesSupported } from "./scopes.mjs";
+import { boundScope, narrowSites, scopesSupported } from "./scopes.mjs";
 import {
   authenticateServiceClient,
   createServiceClient,
@@ -525,6 +525,7 @@ export function createAuthApp(overrides = {}) {
         device_code: device,
         user_code: userCode,
         verification_uri: `${cfg.publicOrigin}/device`,
+        verification_uri_complete: `${cfg.publicOrigin}/device?user_code=${encodeURIComponent(userCode)}`,
         expires_in: Math.floor(cfg.deviceTtlMs / 1000),
         interval: cfg.deviceIntervalSec,
       });
@@ -571,7 +572,10 @@ export function createAuthApp(overrides = {}) {
       const login = new URL("/login", cfg.publicOrigin);
       const next = `${url.pathname}${url.search}`;
       if (safeNextPath(next)) login.searchParams.set("next", next);
-      const pendingDevice = Object.values(store.device || {}).find((row) => row.status === "pending" && (row.org || row.email));
+      const userCode = String(url.searchParams.get("user_code") || "").toUpperCase();
+      const pendingDevice = userCode
+        ? Object.values(store.device || {}).find((row) => row.userCode === userCode && row.status === "pending" && row.exp >= Date.now())
+        : null;
       if (url.pathname === "/device" && pendingDevice) {
         if (pendingDevice.org) login.searchParams.set("org", pendingDevice.org);
         if (pendingDevice.email) login.searchParams.set("email", pendingDevice.email);
@@ -790,7 +794,11 @@ export function createAuthApp(overrides = {}) {
         return send(res, 400, { error: "invalid_grant" });
       }
       const user = store.users[row.userId];
-      const scope = body.scope || row.scope || "";
+      const scope = boundScope(row.scope || "", body.scope || "");
+      if (scope === null) {
+        saveStore(cfg.dataDir, store);
+        return send(res, 400, { error: "invalid_scope" });
+      }
       const tokens = issueTokens(cfg, store, {
         user,
         tenantId: row.tenantId,
@@ -825,13 +833,18 @@ export function createAuthApp(overrides = {}) {
     if (body.grant_type === "refresh_token") {
       const key = sha256(String(body.refresh_token || ""));
       const row = store.refresh[key];
-      delete store.refresh[key];
       if (!row || row.exp < Date.now()) {
+        delete store.refresh[key];
         saveStore(cfg.dataDir, store);
         return send(res, 400, { error: "invalid_grant" });
       }
+      const scope = boundScope(row.scope || "", body.scope || "");
+      if (scope === null) {
+        saveStore(cfg.dataDir, store);
+        return send(res, 400, { error: "invalid_scope" });
+      }
+      delete store.refresh[key];
       const user = store.users[row.userId];
-      const scope = body.scope || row.scope || "";
       const tokens = issueTokens(cfg, store, {
         user,
         tenantId: row.tenantId,

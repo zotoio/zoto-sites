@@ -20,8 +20,10 @@ def git_diff_names(old: str, new: str) -> list[str]:
         ["git", "-C", str(repo_root()), "diff", "--name-only", old, new],
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
+    if r.returncode not in (0, 1):
+        raise SystemExit(r.returncode)
     return [ln for ln in r.stdout.splitlines() if ln]
 
 

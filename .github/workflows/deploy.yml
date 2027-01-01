@@ -1,13 +1,11 @@
 name: Deploy
 
 # Production deploy of the zoto-sites stack for the exact commit that passed CI on main.
-# Runs scripts/deploy-sites.sh on the droplet: flock, ff-only to that SHA, refresh the studio source to
-# grok-agent-studio / model-analysis-tools main when newer commits are available, build botz, nginx,
-# today, discord, studio, analysis and auth (a failed build fails the deploy), then recreate them,
-# health-check botz.ai, studio.botz.ai/api/health, analysis.botz.ai/health, auth.botz.ai/health
-# and today.zoto.io/api/health, and roll back code, studio source and images on failure.
+# Runs scripts/deploy-sites.sh on the droplet: flock, ff-only to that SHA, then in-container file sync only
+# (never docker build, compose build, or container recreate). Each changed service is backed up inside the
+# running container, updated via docker cp, COMMIT_SHA is bumped, and the app is restarted or nginx reloaded.
+# Refuses deploys that need image rebuilds (dependencies, Dockerfile, compose volume changes, bind mounts).
 # botz-mcp and swarm deploy separately (scripts/deploy-backend.sh).
-# Persistent data (cache images, article JSON, usage, studio data and secrets) is never modified.
 
 on:
   workflow_run:
@@ -19,6 +17,10 @@ on:
       sha:
         description: "Commit on main to deploy (defaults to main HEAD)"
         required: false
+      dry_run:
+        description: "Read-only dry run (no git merge, no docker changes)"
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-production
@@ -76,15 +78,16 @@ jobs:
           [ -n "$K" ] || missing="$missing DEPLOY_SSH_KEY"
           [ -n "$P" ] || missing="$missing DEPLOY_PATH"
           [ -z "$missing" ] || { echo "::error::Missing production secrets:$missing"; exit 1; }
-      - name: Build and deploy zoto-sites to droplet
+      - name: Deploy zoto-sites to droplet (in-container, no builds)
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         env:
           DEPLOY_SHA: ${{ needs.validate.outputs.sha }}
+          DEPLOY_DRY_RUN: ${{ inputs.dry_run }}
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
-          envs: DEPLOY_SHA
+          envs: DEPLOY_SHA,DEPLOY_DRY_RUN
           command_timeout: 30m
           script_stop: true
           script: |
@@ -93,5 +96,12 @@ jobs:
             OWNER="$(stat -c %U .)"
             sudo -n -u "$OWNER" git fetch --quiet origin main
             # Run the deploy script from the target commit, so the pipeline always uses the reviewed version.
-            sudo -n -u "$OWNER" git show "$DEPLOY_SHA:scripts/deploy-sites.sh" > /tmp/deploy-sites.sh
-            DEPLOY_ROOT="$PWD" bash /tmp/deploy-sites.sh "$DEPLOY_SHA"
+            DEPLOY_SCRIPTS="/tmp/zoto-deploy-${DEPLOY_SHA:0:12}"
+            mkdir -p "$DEPLOY_SCRIPTS"
+            for f in deploy-sites.sh deploy-in-container.py deploy-services.manifest.json deploy-plan.py deploy-purge-cloudflare.sh; do
+              sudo -n -u "$OWNER" git show "$DEPLOY_SHA:scripts/$f" > "$DEPLOY_SCRIPTS/$f"
+            done
+            chmod +x "$DEPLOY_SCRIPTS"/*.sh "$DEPLOY_SCRIPTS"/*.py
+            ARGS=()
+            if [ "${DEPLOY_DRY_RUN:-false}" = "true" ]; then ARGS+=(--dry-run); fi
+            DEPLOY_ROOT="$PWD" DEPLOY_SCRIPTS_DIR="$DEPLOY_SCRIPTS" bash "$DEPLOY_SCRIPTS/deploy-sites.sh" "${ARGS[@]}" "$DEPLOY_SHA"

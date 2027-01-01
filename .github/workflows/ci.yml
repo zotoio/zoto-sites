@@ -93,6 +93,8 @@ jobs:
           bash -n scripts/compose-stack.sh
           bash -n scripts/deploy-backend.sh
           bash -n scripts/deploy-sites.sh
+          bash -n scripts/deploy-purge-cloudflare.sh
+          python3 scripts/deploy-in-container.test.py
           bash -n scripts/check-direct-tls.sh
           bash -n scripts/backup-data.sh
           bash -n scripts/botz-keys.sh

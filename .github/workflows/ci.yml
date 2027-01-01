@@ -55,6 +55,9 @@ jobs:
       - name: today.zoto.io API tests
         run: yarn --cwd backends/today.zoto.io test
 
+      - name: auth.botz.ai unit and integration tests
+        run: node --test --test-force-exit backends/auth/test/*.test.mjs
+
       - name: Verify today Docker image build and smoke test
         run: bash scripts/verify-today-docker-image.sh
 

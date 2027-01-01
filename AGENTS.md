@@ -43,6 +43,10 @@ Run in a **tmux** session for long-lived dev (`botz-dev` or similar). Nodemon re
 
 Fresh `/editorials` generation calls NewsAPI and OpenAI. For UI/API wiring tests without real keys, use placeholder keys in `.env` and add several hourly cache files under `CACHE_DIR` named `YYYY-MM-DD-HH.json` (see existing production cache layout). **Navigation logic can throw if fewer than ~4 cache JSON files exist** when serving cached editorials (edge case in `getNextAndPreviousFilenames`).
 
+### auth.botz.ai (Docker / production)
+
+Central SSO broker: compose fragment `compose/projects/auth.yml`, nginx project `projects/botz.ai/auth/`. Source is in-repo at `backends/auth`. Secrets in `backends/auth/.env` from `backends/auth/.env.example`. Required: `AUTH_SESSION_SECRET`, `AUTH_SECRETS_KEY`, `AUTH_GITHUB_CLIENT_ID`, `AUTH_GITHUB_CLIENT_SECRET`. Listens on port **8790**; health at `/health`. Shared session cookie Domain=`.botz.ai`. Do not set `AUTH_DEMO` in production. Pipeline deploy includes `auth` in `scripts/deploy-sites.sh`. Other sites are not wired to this broker in the first PR.
+
 ### analysis.botz.ai (Docker / production)
 
 Hosted **model-analysis-tools** site: compose fragment `compose/projects/analysis.yml`, nginx project `projects/botz.ai/analysis/`. Private source at `backends/model-analysis-tools` (gitignored); secrets in `backends/analysis/.env` from `backends/analysis/.env.example`. Required for full SSO: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ANALYSIS_SESSION_SECRET`, plus optional `ANALYSIS_API_KEY`, `CURSOR_API_KEY`, `TYPESAFE_API_KEY` / `JEV_API_KEY`. The app listens on port **8780** (`ANALYSIS_PORT`); health at `/health` and `/api/health`. Starts without GitHub OAuth env and serves public pages (SSO routes return 503 until configured). Pipeline deploy includes `analysis` in `scripts/deploy-sites.sh` with the same source-refresh pattern as studio.

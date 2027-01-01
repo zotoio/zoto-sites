@@ -3,8 +3,8 @@ name: Deploy
 # Production deploy of the zoto-sites stack for the exact commit that passed CI on main.
 # Runs scripts/deploy-sites.sh on the droplet: flock, ff-only to that SHA, refresh the studio source to
 # grok-agent-studio / model-analysis-tools main when newer commits are available, build botz, nginx,
-# today, discord, studio and analysis (a failed build fails the deploy), then recreate them,
-# health-check botz.ai, studio.botz.ai/api/health, analysis.botz.ai/health
+# today, discord, studio, analysis and auth (a failed build fails the deploy), then recreate them,
+# health-check botz.ai, studio.botz.ai/api/health, analysis.botz.ai/health, auth.botz.ai/health
 # and today.zoto.io/api/health, and roll back code, studio source and images on failure.
 # botz-mcp and swarm deploy separately (scripts/deploy-backend.sh).
 # Persistent data (cache images, article JSON, usage, studio data and secrets) is never modified.

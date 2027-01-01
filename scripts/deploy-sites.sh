@@ -3,7 +3,7 @@
 # Usage (on the droplet, as the SSH deploy user with sudo): scripts/deploy-sites.sh <full-commit-sha>
 #
 # Every deploy builds and then recreates every service whose source this deploy owns:
-#   botz, nginx, today, discord (sources in this repo), studio (backends/grok-agent-studio),
+#   botz, nginx, today, discord, auth (sources in this repo), studio (backends/grok-agent-studio),
 #   and analysis (backends/model-analysis-tools).
 # botz-mcp and swarm are not touched: they have their own blue/green deploy (scripts/deploy-backend.sh).
 #
@@ -19,7 +19,8 @@
 # any failure rolls back code, studio source and images.
 #
 # Data safety: never touches backends/botz.ai/cache (images, article JSON), usage, backends/studio/.env,
-# backends/studio/data, backends/analysis/.env, backends/analysis/data or /etc/botz/secrets. No git clean/reset
+# backends/studio/data, backends/analysis/.env, backends/analysis/data, backends/auth/.env,
+# backends/auth/data or /etc/botz/secrets. No git clean/reset
 # --hard, no compose down, no volume removal, no rsync. Rollback restores only code images, nginx config,
 # the studio/analysis source trees and the git ref.
 set -euo pipefail
@@ -32,7 +33,7 @@ OWNER="$(stat -c %U "$ROOT")"
 LOCK=/var/lock/zoto-sites-deploy.lock
 LOG_DIR=/var/log/zoto-sites-deploy
 SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO="sudo -n"
-SERVICES=(botz nginx today discord studio analysis)
+SERVICES=(botz nginx today discord studio analysis auth)
 # Run from the studio image (no build of their own): the isolated test verifier.
 SIDECARS=(studio-verify)
 STUDIO_SRC="$ROOT/backends/grok-agent-studio"
@@ -207,7 +208,7 @@ refresh_analysis() {
 
 health() {
   local ok=0 c code
-  local checks=(botz.ai/ botz.ai/archive/index botz.ai/archive/latest studio.botz.ai/api/health analysis.botz.ai/health today.zoto.io/api/health)
+  local checks=(botz.ai/ botz.ai/archive/index botz.ai/archive/latest studio.botz.ai/api/health analysis.botz.ai/health auth.botz.ai/health today.zoto.io/api/health)
   for _ in $(seq 1 30); do
     ok=1
     for c in "${checks[@]}"; do
@@ -255,7 +256,7 @@ refresh_studio || rollback
 # --- build (all services) then deploy ---------------------------------------------------
 log "building ${SERVICES[*]}"
 dc build "${SERVICES[@]}" || { echo "deploy: build failed; nothing was replaced" >&2; rollback; }
-for s in analysis studio "${SIDECARS[@]}" today discord botz nginx; do
+for s in analysis studio auth "${SIDECARS[@]}" today discord botz nginx; do
   dc up -d --no-deps --no-build "$s" || rollback
 done
 # Health first: the nginx entrypoint copies TLS material on start, so config tests are only meaningful once it serves.

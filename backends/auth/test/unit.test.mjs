@@ -1,0 +1,131 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { pkceChallengeS256, seal, unseal, encryptSecret, decryptSecret } from "../src/crypto.mjs";
+import { issueTenantCookie, readTenantCookie } from "../src/cookies.mjs";
+import { mapRoles } from "../src/mapping.mjs";
+import { discoverTenant } from "../src/discovery.mjs";
+import { fetchGraphGroups, exchangeEntra } from "../src/providers/entra.mjs";
+import { loadConfig } from "../src/config.mjs";
+
+test("PKCE S256 challenge matches the verifier", () => {
+  const verifier = "a".repeat(43);
+  const challenge = pkceChallengeS256(verifier);
+  assert.equal(challenge, pkceChallengeS256(verifier));
+  assert.notEqual(challenge, pkceChallengeS256("b".repeat(43)));
+});
+
+test("sealed session cookie rejects tampering", () => {
+  const secret = "unit-secret-unit-secret-unit-secret";
+  const sealed = seal(secret, "session", { sid: "abc", exp: Date.now() + 10000 });
+  assert.equal(unseal(secret, "session", sealed).sid, "abc");
+  const tampered = sealed.slice(0, -2) + "aa";
+  assert.equal(unseal(secret, "session", tampered), null);
+});
+
+test("sealed tenant cookie rejects other-tenant tampering", () => {
+  const cfg = { sessionSecret: "unit-secret-unit-secret-unit-secret", sessionTtlMs: 60_000 };
+  const sealed = issueTenantCookie(cfg, "acme-partner");
+  assert.equal(readTenantCookie(cfg, sealed).tenantId, "acme-partner");
+  assert.equal(readTenantCookie(cfg, sealed.slice(0, -2) + "aa"), null);
+});
+
+test("client secrets encrypt and decrypt without appearing in ciphertext", () => {
+  const key = "33".repeat(32);
+  const sealed = encryptSecret(key, "super-secret-value");
+  assert.equal(decryptSecret(key, sealed), "super-secret-value");
+  assert.equal(sealed.includes("super-secret-value"), false);
+});
+
+test("Entra group mapping: highest role wins and default applies", () => {
+  const mapping = {
+    rules: [
+      { claim: "groups", value: "Botz-Org-Admins", orgRole: "org_admin", projectRole: "admin", projects: "*" },
+      { claim: "groups", value: "Botz-Eval-Editors", orgRole: "member", projectRole: "editor", projects: ["core-evals"] },
+      { claim: "groups", value: "Botz-Viewers", orgRole: "member", projectRole: "viewer", projects: "*" },
+    ],
+    defaults: { orgRole: "member", projectRole: "viewer", projects: "*" },
+  };
+  const mapped = mapRoles({ groups: ["Botz-Eval-Editors", "Botz-Viewers"] }, mapping);
+  assert.equal(mapped.orgRole, "member");
+  assert.equal(mapped.projects["core-evals"], "editor");
+  assert.equal(mapped.projects["*"], "viewer");
+  const admin = mapRoles({ groups: ["Botz-Org-Admins", "Botz-Viewers"] }, mapping);
+  assert.equal(admin.orgRole, "org_admin");
+  const none = mapRoles({ groups: [] }, mapping);
+  assert.equal(none.orgRole, "member");
+});
+
+test("home-realm discovery by email domain and org", () => {
+  const store = {
+    tenants: {
+      zotoio: { id: "zotoio", root: true, discoveryDomains: ["zoto.io"] },
+      "acme-partner": { id: "acme-partner", discoveryDomains: ["acme-partner.example"] },
+    },
+  };
+  assert.equal(discoverTenant(store, { email: "alex@acme-partner.example" }).tenant.id, "acme-partner");
+  assert.equal(discoverTenant(store, { org: "zotoio" }).tenant.id, "zotoio");
+});
+
+test("Entra Graph memberOf paginates and collects ids and display names", async () => {
+  const cfg = loadConfig({ graphBase: "https://graph.test", demo: true, sessionSecret: "x".repeat(16), secretsKey: "11".repeat(32) });
+  const fetchImpl = async (url) => {
+    if (String(url).includes("skiptoken")) {
+      return { ok: true, json: async () => ({ value: [{ id: "g2", displayName: "Botz-Viewers" }] }) };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        value: [{ id: "g1", displayName: "Botz-Eval-Editors" }],
+        "@odata.nextLink": "https://graph.test/v1.0/me/memberOf?$skiptoken=1",
+      }),
+    };
+  };
+  const groups = await fetchGraphGroups(cfg, "token", fetchImpl);
+  assert.deepEqual(groups, ["g1", "Botz-Eval-Editors", "g2", "Botz-Viewers"]);
+});
+
+test("exchangeEntra rejects a nonce mismatch", async () => {
+  const cfg = loadConfig({
+    demo: true,
+    entraLoginBase: "https://login.test",
+    graphBase: "https://graph.test",
+    sessionSecret: "x".repeat(16),
+    secretsKey: "11".repeat(32),
+  });
+  const idToken = `x.${Buffer.from(JSON.stringify({ nonce: "other" })).toString("base64url")}.y`;
+  const fetchImpl = async (url) => {
+    if (String(url).includes("/token")) {
+      return { ok: true, json: async () => ({ access_token: "tok", id_token: idToken }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+  const claims = await exchangeEntra(
+    cfg,
+    { tenantId: "tid", clientId: "cid", clientSecret: "sec" },
+    { code: "c", verifier: "v", redirectUri: "https://auth.botz.ai/sso/oidc/callback", nonce: "expected", fetchImpl },
+  );
+  assert.equal(claims, null);
+});
+
+test("exchangeEntra rejects a missing nonce", async () => {
+  const cfg = loadConfig({
+    demo: true,
+    entraLoginBase: "https://login.test",
+    graphBase: "https://graph.test",
+    sessionSecret: "x".repeat(16),
+    secretsKey: "11".repeat(32),
+  });
+  const idToken = `x.${Buffer.from(JSON.stringify({ sub: "alex" })).toString("base64url")}.y`;
+  const fetchImpl = async (url) => {
+    if (String(url).includes("/token")) {
+      return { ok: true, json: async () => ({ access_token: "tok", id_token: idToken }) };
+    }
+    return { ok: true, json: async () => ({ userPrincipalName: "alex@acme-partner.example" }) };
+  };
+  const claims = await exchangeEntra(
+    cfg,
+    { tenantId: "tid", clientId: "cid", clientSecret: "sec" },
+    { code: "c", verifier: "v", redirectUri: "https://auth.botz.ai/sso/oidc/callback", nonce: "expected", fetchImpl },
+  );
+  assert.equal(claims, null);
+});

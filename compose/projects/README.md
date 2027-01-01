@@ -56,6 +56,10 @@ The botz editorial archive at `backends/botz.ai/cache` is guarded separately —
 
 **Nested-subdomain TLS caveat:** Cloudflare free Universal SSL covers `d20.zoto.io` but not second-level `*.d20.zoto.io` hostnames. These hosts are DNS-only, so the vhost serves the Let's Encrypt DNS-01 wildcard at host `ssl/d20/fullchain.pem` and `ssl/d20/privkey.pem` (container paths `/etc/nginx/certs/d20/`). Deploy fails if `d20.zoto.io`, `facetfall.d20.zoto.io`, or `highland-fury.d20.zoto.io` serves `CN=localhost` or a certificate that does not cover that hostname.
 
+## auth.botz.ai
+
+`compose/projects/auth.yml` builds the in-repo Node service at `backends/auth`. Secrets live in `backends/auth/.env` (see `backends/auth/.env.example`); persisted state in `backends/auth/data`. The vhost (`projects/botz.ai/auth/project.yml`) uses `cache: no-store`. Health: `GET /health`. Pipeline deploy (`scripts/deploy-sites.sh`) builds and recreates `auth` with the rest of the stack. Relying sites keep their current sign-in until follow-up integration PRs.
+
 ## analysis.botz.ai
 
 `compose/projects/analysis.yml` runs [zotoio/model-analysis-tools](https://github.com/zotoio/model-analysis-tools) from a gitignored checkout at `backends/model-analysis-tools` (root `Dockerfile`; start command `node site/server.mjs`). Secrets live in `backends/analysis/.env` (see `backends/analysis/.env.example`); persisted state in `backends/analysis/data` (`ANALYSIS_DATA_DIR=/data` in the container). The vhost (`projects/botz.ai/analysis/project.yml`) uses `proxy.streaming: true` for Streamable HTTP MCP at `/mcp` (same nginx pattern as mcp.botz.ai). Health: `GET /health` and `GET /api/health`. Without `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` the process still serves public pages; GitHub sign-in returns 503 until OAuth is configured. Pipeline deploy (`scripts/deploy-sites.sh`) refreshes the checkout from `ANALYSIS_REPO` (default `git@github.com:zotoio/model-analysis-tools.git`) the same way as studio, then builds and recreates the `analysis` service with the rest of the stack.

@@ -114,6 +114,7 @@ yarn start:zoto:dev     # zoto.io local stack (if configured)
 | `swarm.botz.ai` | `swarm` | `backends/botz-mcp-swarm` | `backends/swarm/.env` |
 | `studio.botz.ai` | `studio` | `backends/grok-agent-studio` | `backends/studio/.env` |
 | `analysis.botz.ai` | `analysis` | `backends/model-analysis-tools` | `backends/analysis/.env` |
+| `auth.botz.ai` | `auth` | `backends/auth` | `backends/auth/.env` |
 
 See `compose/projects/README.md` and `docs/DEPLOYMENT.md` for deploy paths (`deploy-sites.sh` vs `deploy-backend.sh`).
 

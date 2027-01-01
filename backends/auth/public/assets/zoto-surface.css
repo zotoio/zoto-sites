@@ -1,0 +1,364 @@
+/**
+ * Zoto Surface v0 — design tokens
+ * Source: ZOTO-SURFACE-v0.md
+ * Prefix: --zs-*
+ * Scope: zotoio / wyvern8 only
+ */
+:root {
+  color-scheme: dark;
+
+  /* —— Color: foundation —— */
+  --zs-color-bg-canvas: #0b0e14;
+  --zs-color-bg-surface: #12161f;
+  --zs-color-bg-raised: #1a2030;
+  --zs-color-bg-sunken: #080a0f;
+  --zs-color-border-subtle: #232a3a;
+  --zs-color-border-strong: #3d465c;
+  --zs-color-text-primary: #e6e8ee;
+  --zs-color-text-secondary: #8a93a6;
+  --zs-color-text-inverse: #0b0e14;
+  /* Structural accent (no single-site brand) until `data-site` is set — see site blocks below. */
+  --zs-color-accent: #5aa9ff;
+  --zs-color-accent-hover: #7dbdff;
+  --zs-color-accent-muted: rgba(90, 169, 255, 0.16);
+  --zs-color-focus-ring: #5aa9ff;
+  --zs-color-brand-line: #3fb950;
+  --zs-color-site-chrome: #5aa9ff;
+  --zs-color-site-chrome-muted: rgba(90, 169, 255, 0.14);
+
+  /* —— Color: status (Fail-first weight) —— */
+  --zs-color-status-fail: #f85149;
+  --zs-color-status-fail-fill: rgba(248, 81, 73, 0.18);
+  --zs-color-status-degraded: #ff8c42;
+  --zs-color-status-degraded-fill: rgba(255, 140, 66, 0.16);
+  --zs-color-status-warn: #d29922;
+  --zs-color-status-warn-fill: rgba(210, 153, 34, 0.16);
+  --zs-color-status-pass: #3fb950;
+  --zs-color-status-pass-fill: rgba(63, 185, 80, 0.14);
+  --zs-color-status-info: #5aa9ff;
+  --zs-color-status-info-fill: rgba(90, 169, 255, 0.14);
+  --zs-color-status-unknown: #8a93a6;
+  --zs-color-status-unknown-fill: rgba(138, 147, 166, 0.14);
+
+  /* —— Typography: families —— */
+  --zs-font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --zs-font-mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+
+  /* —— Typography: scale —— */
+  --zs-type-display-size: 1.75rem;
+  --zs-type-display-weight: 600;
+  --zs-type-display-line: 1.2;
+  --zs-type-title-size: 1.25rem;
+  --zs-type-title-weight: 600;
+  --zs-type-title-line: 1.3;
+  --zs-type-body-size: 0.875rem;
+  --zs-type-body-weight: 400;
+  --zs-type-body-line: 1.5;
+  --zs-type-label-size: 0.75rem;
+  --zs-type-label-weight: 500;
+  --zs-type-label-line: 1.35;
+  --zs-type-meta-size: 0.6875rem;
+  --zs-type-meta-weight: 500;
+  --zs-type-meta-line: 1.3;
+  --zs-type-metric-size: 1.5rem;
+  --zs-type-metric-weight: 600;
+  --zs-type-metric-line: 1.1;
+  --zs-type-mono-size: 0.8125rem;
+  --zs-type-mono-weight: 400;
+  --zs-type-mono-line: 1.45;
+
+  /* —— Spacing (4px base) —— */
+  --zs-space-1: 4px;
+  --zs-space-2: 8px;
+  --zs-space-3: 12px;
+  --zs-space-4: 16px;
+  --zs-space-5: 24px;
+  --zs-space-6: 32px;
+  --zs-space-7: 48px;
+  --zs-space-8: 64px;
+
+  /* —— Radius —— */
+  --zs-radius-sm: 4px;
+  --zs-radius-md: 8px;
+  --zs-radius-lg: 12px;
+  --zs-radius-pill: 999px;
+
+  /* —— Elevation —— */
+  --zs-elev-0: none;
+  --zs-elev-1: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --zs-elev-2: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --zs-elev-3: 0 8px 24px rgba(0, 0, 0, 0.55);
+
+  /* —— Motion —— */
+  --zs-motion-fast: 120ms;
+  --zs-motion-normal: 200ms;
+  --zs-motion-slow: 400ms;
+  --zs-motion-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* —— Shell layout —— */
+  --zs-shell-topbar-h: 52px;
+  --zs-shell-nav-w: 228px;
+  --zs-shell-status-h: 36px;
+}
+
+[data-site="analysis"] {
+  --zs-color-bg-canvas: #0b0e14;
+  --zs-color-bg-surface: #12161f;
+  --zs-color-bg-raised: #1a2030;
+  --zs-color-bg-sunken: #080a0f;
+  --zs-color-accent: #e8c07a;
+  --zs-color-accent-hover: #f0d898;
+  --zs-color-accent-muted: rgba(232, 192, 122, 0.16);
+  --zs-color-focus-ring: #e8c07a;
+  --zs-color-brand-line: #3fb950;
+  --zs-color-site-chrome: #5aa9ff;
+  --zs-color-site-chrome-muted: rgba(90, 169, 255, 0.14);
+}
+
+[data-site="mcp"] {
+  --zs-color-accent: #e8c07a;
+  --zs-color-accent-hover: #f0d898;
+  --zs-color-accent-muted: rgba(232, 192, 122, 0.16);
+  --zs-color-focus-ring: #e8c07a;
+  --zs-color-brand-line: #3fb950;
+  --zs-color-site-chrome: #2dd4bf;
+  --zs-color-site-chrome-muted: rgba(45, 212, 191, 0.12);
+}
+
+[data-site="swarm"] {
+  --zs-color-bg-canvas: #0e1419;
+  --zs-color-bg-surface: #16202a;
+  --zs-color-bg-raised: #1f2c38;
+  --zs-color-accent: #e8c07a;
+  --zs-color-accent-hover: #f0d898;
+  --zs-color-accent-muted: rgba(232, 192, 122, 0.16);
+  --zs-color-focus-ring: #e8c07a;
+  --zs-color-brand-line: #4fc48e;
+  --zs-color-site-chrome: #2dd4bf;
+  --zs-color-site-chrome-muted: rgba(45, 212, 191, 0.12);
+}
+
+[data-site="studio"] {
+  --zs-color-bg-canvas: #1c1e26;
+  --zs-color-bg-surface: #23262f;
+  --zs-color-bg-raised: #2a2e38;
+  --zs-color-bg-sunken: #14161c;
+  --zs-color-accent: #eda042;
+  --zs-color-accent-hover: #f5b85c;
+  --zs-color-accent-muted: rgba(237, 160, 66, 0.14);
+  --zs-color-focus-ring: rgba(237, 160, 66, 0.55);
+  --zs-color-brand-line: #eda042;
+  --zs-color-site-chrome: #a855f7;
+  --zs-color-site-chrome-muted: rgba(168, 85, 247, 0.14);
+}
+
+[data-site="botz"] {
+  --zs-color-bg-canvas: #050605;
+  --zs-color-bg-surface: #0f1210;
+  --zs-color-bg-raised: #151916;
+  --zs-color-bg-sunken: #080908;
+  --zs-color-accent: #2fcf37;
+  --zs-color-accent-hover: #59e85f;
+  --zs-color-accent-muted: rgba(47, 207, 55, 0.14);
+  --zs-color-focus-ring: #2fcf37;
+  --zs-color-brand-line: #2fcf37;
+  --zs-color-site-chrome: #118b19;
+  --zs-color-site-chrome-muted: rgba(17, 139, 25, 0.18);
+}
+
+[data-site="auth"] {
+  --zs-color-bg-canvas: #0b0e14;
+  --zs-color-bg-surface: #12161f;
+  --zs-color-bg-raised: #1a2030;
+  --zs-color-bg-sunken: #080a0f;
+  --zs-color-accent: #e8c07a;
+  --zs-color-accent-hover: #f0d898;
+  --zs-color-accent-muted: rgba(232, 192, 122, 0.16);
+  --zs-color-focus-ring: #e8c07a;
+  --zs-color-brand-line: #c4b5fd;
+  --zs-color-site-chrome: #c4b5fd;
+  --zs-color-site-chrome-muted: rgba(196, 181, 253, 0.14);
+}
+
+[data-zs-color-mode="light"] {
+  color-scheme: light;
+
+  --zs-color-bg-canvas: #f4f5f7;
+  --zs-color-bg-surface: #ffffff;
+  --zs-color-bg-raised: #ffffff;
+  --zs-color-bg-sunken: #e8eaef;
+  --zs-color-border-subtle: #d5dae3;
+  --zs-color-border-strong: #9aa3b5;
+  --zs-color-text-primary: #12161f;
+  --zs-color-text-secondary: #5c6578;
+  --zs-color-text-inverse: #ffffff;
+  --zs-color-accent: #c49a3c;
+  --zs-color-accent-hover: #a67f2e;
+  --zs-color-accent-muted: rgba(196, 154, 60, 0.14);
+  --zs-color-focus-ring: #c49a3c;
+
+  --zs-color-status-fail: #d1242f;
+  --zs-color-status-fail-fill: rgba(209, 36, 47, 0.12);
+  --zs-color-status-degraded: #e85d04;
+  --zs-color-status-degraded-fill: rgba(232, 93, 4, 0.12);
+  --zs-color-status-warn: #b08800;
+  --zs-color-status-warn-fill: rgba(176, 136, 0, 0.12);
+  --zs-color-status-pass: #1a7f37;
+  --zs-color-status-pass-fill: rgba(26, 127, 55, 0.1);
+  --zs-color-status-info: #0969da;
+  --zs-color-status-info-fill: rgba(9, 105, 218, 0.1);
+  --zs-color-status-unknown: #5c6578;
+  --zs-color-status-unknown-fill: rgba(92, 101, 120, 0.1);
+
+  --zs-elev-1: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --zs-elev-2: 0 4px 12px rgba(0, 0, 0, 0.12);
+  --zs-elev-3: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+/**
+ * Framework-free Botz shell + components (pairs with tokens.css + zoto-surface.js).
+ */
+.zs-app {
+  display: grid;
+  grid-template-rows: var(--zs-shell-topbar-h) 1fr auto;
+  min-height: 100vh;
+  background: var(--zs-color-bg-canvas);
+  color: var(--zs-color-text-primary);
+  font-family: var(--zs-font-sans);
+  font-size: var(--zs-type-body-size);
+}
+
+.zs-topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--zs-space-3);
+  height: var(--zs-shell-topbar-h);
+  padding: 0 var(--zs-space-4);
+  background: var(--zs-color-bg-surface);
+  border-bottom: 1px solid var(--zs-color-border-subtle);
+}
+
+.zs-body {
+  display: grid;
+  grid-template-columns: var(--zs-shell-nav-w) 1fr;
+  min-height: 0;
+}
+
+.zs-nav {
+  background: var(--zs-color-bg-surface);
+  border-right: 1px solid var(--zs-color-border-subtle);
+  padding: var(--zs-space-3) var(--zs-space-2);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.zs-nav-label {
+  font-size: var(--zs-type-meta-size);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--zs-color-text-secondary);
+  padding: 0 var(--zs-space-2) var(--zs-space-1);
+}
+
+.zs-nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: var(--zs-radius-md);
+  color: var(--zs-color-text-secondary);
+  text-decoration: none;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+
+.zs-nav-item:hover {
+  background: var(--zs-color-bg-raised);
+  color: var(--zs-color-text-primary);
+}
+
+.zs-nav-item.is-active {
+  background: var(--zs-color-site-chrome-muted);
+  color: var(--zs-color-text-primary);
+  border-left: 3px solid var(--zs-color-site-chrome);
+}
+
+.zs-main {
+  padding: var(--zs-space-5);
+  overflow: auto;
+}
+
+.zs-status-footer {
+  min-height: var(--zs-shell-status-h);
+  display: flex;
+  align-items: center;
+  gap: var(--zs-space-3);
+  padding: 0 var(--zs-space-4);
+  border-top: 1px solid var(--zs-color-border-subtle);
+  background: var(--zs-color-bg-surface);
+  font-size: var(--zs-type-meta-size);
+  color: var(--zs-color-text-secondary);
+}
+
+.zs-kpi {
+  border: 1px solid var(--zs-color-border-subtle);
+  border-radius: var(--zs-radius-lg);
+  background: var(--zs-color-bg-raised);
+  padding: var(--zs-space-4);
+  box-shadow: var(--zs-elev-1);
+}
+
+.zs-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--zs-radius-pill);
+  font-size: var(--zs-type-meta-size);
+  font-weight: 600;
+  border: 1px solid var(--zs-color-border-strong);
+}
+
+.zs-pill--pass {
+  background: var(--zs-color-status-pass-fill);
+  color: var(--zs-color-status-pass);
+  border-color: color-mix(in srgb, var(--zs-color-status-pass) 40%, transparent);
+}
+
+.zs-snippet {
+  border: 1px solid var(--zs-color-border-subtle);
+  border-radius: var(--zs-radius-md);
+  background: var(--zs-color-bg-sunken);
+  overflow: hidden;
+}
+
+.zs-snippet pre {
+  margin: 0;
+  padding: var(--zs-space-3);
+  font-family: var(--zs-font-mono);
+  font-size: var(--zs-type-mono-size);
+  overflow-x: auto;
+}
+
+.zs-example-banner {
+  text-align: center;
+  padding: var(--zs-space-2);
+  font-size: var(--zs-type-meta-size);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--zs-color-text-secondary);
+  border-top: 1px solid var(--zs-color-border-subtle);
+}
+
+@media (max-width: 768px) {
+  .zs-body {
+    grid-template-columns: 1fr;
+  }
+
+  .zs-nav {
+    display: none;
+  }
+}

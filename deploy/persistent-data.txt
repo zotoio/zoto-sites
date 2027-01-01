@@ -16,6 +16,9 @@ backends/studio/data
 # DATA — analysis.botz.ai (uploaded suites, results, OAuth client registrations).
 backends/analysis/data
 
+# DATA — auth.botz.ai (tenants, sessions, encrypted client secrets, audit log).
+backends/auth/data
+
 # CONFIG — secrets and service configuration (not file-count guarded by deploy-safe.sh).
 backends/botz.ai/.env
 backends/discord/.env
@@ -23,6 +26,7 @@ backends/swarm/.env
 backends/mcp/.env
 backends/studio/.env
 backends/analysis/.env
+backends/auth/.env
 
 # DERIVED — optional origin TLS (sync-ssl.sh, Origin CA, etc.). Empty ssl/ is ok (self-signed at start). Never commit.
 ssl
@@ -36,6 +40,7 @@ ssl
 ./backends/studio/verify
 ./backends/studio/data
 ./backends/analysis/data
+./backends/auth/data
 ${SSL_CERT_DIR:-./ssl}
 ./compose/otel
 ./backends/otel

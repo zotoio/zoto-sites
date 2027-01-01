@@ -1,0 +1,49 @@
+# auth.botz.ai — central SSO broker for analysis, mcp, swarm and studio.
+#
+# Source lives in this repo at backends/auth (in-repo Node service, unlike gitignored studio/analysis).
+# Secrets: backends/auth/.env (copy backends/auth/.env.example, chmod 600). Never commit .env.
+# State (tenants, sessions, encrypted client secrets, audit) persists in backends/auth/data.
+# Host dir must exist and be owned by the image's node user before `compose up`:
+#   sudo install -d -o 1000 -g 1000 -m 0750 backends/auth/data
+# AUTH_DEMO must stay unset in production.
+services:
+  auth:
+    build:
+      context: .
+      dockerfile: backends/auth/Dockerfile
+    image: zoto-sites-auth
+    container_name: auth
+    restart: unless-stopped
+    user: "1000:1000"
+    stop_signal: SIGTERM
+    stop_grace_period: 15s
+    env_file:
+      - ./backends/auth/.env
+    environment:
+      AUTH_HOST: 0.0.0.0
+      AUTH_PORT: 8790
+      AUTH_DATA_DIR: /data
+      AUTH_PUBLIC_ORIGIN: https://auth.botz.ai
+      AUTH_COOKIE_DOMAIN: .botz.ai
+      AUTH_COOKIE_SECURE: "1"
+    expose:
+      - "8790"
+    volumes:
+      - ./backends/auth/data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8790/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+    mem_limit: 256m
+
+  nginx:
+    depends_on:
+      - auth

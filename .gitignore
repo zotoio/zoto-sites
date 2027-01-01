@@ -98,5 +98,7 @@ backends/studio/verify/
 # analysis.botz.ai: private source checkout and service state (see compose/projects/analysis.yml)
 backends/model-analysis-tools/
 backends/analysis/data/
+# auth.botz.ai: service state (see compose/projects/auth.yml)
+backends/auth/data/
 # d20.zoto.io: private source checkout (see compose/projects/d20-games.yml)
 backends/d20-games/

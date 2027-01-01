@@ -34,6 +34,7 @@ function ensureDummyEnvFiles() {
     ['backends/discord/.env', 'DISCORD_TOKEN=x\nDISCORD_APPLICATION_ID=x\n'],
     ['backends/today.zoto.io/.env', 'PORT=3001\n'],
     ['backends/analysis/.env', '# CI placeholder\n'],
+    ['backends/auth/.env', '# CI placeholder\n'],
   ];
   for (const [rel, content] of specs) {
     const p = path.join(root, rel);

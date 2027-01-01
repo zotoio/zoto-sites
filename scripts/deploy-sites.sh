@@ -150,7 +150,7 @@ needs_manual_rebuild() {
 while IFS= read -r line; do
   [[ -z "$line" ]] && continue
   needs_manual_rebuild "$line"
-done < <(g diff --name-only "$PREV" "$SHA" 2>/dev/null | grep -E '(^Dockerfile$|/Dockerfile$|yarn\.lock|package-lock\.json|pnpm-lock\.yaml|\.dockerignore$)' || true)
+done < <({ g diff --name-only "$PREV" "$SHA" 2>/dev/null || true; } | grep -E '(^Dockerfile$|/Dockerfile$|yarn\.lock|package-lock\.json|pnpm-lock\.yaml|\.dockerignore$)' || true)
 
 COMPOSE_CHANGED=$(g diff --name-only "$PREV" "$SHA" -- 'compose/projects/*.yml' 'docker-compose.yml' 2>/dev/null || true)
 if [ -n "$COMPOSE_CHANGED" ]; then

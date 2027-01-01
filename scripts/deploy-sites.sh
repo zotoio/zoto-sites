@@ -67,10 +67,16 @@ log "${PREV:0:12} -> ${SHA:0:12} ($STAMP) in-container deploy (dry_run=$DRY_RUN)
   exit 4
 }
 
-mounts() {
-  dc config --format json | python3 -c 'import sys,json;d=json.load(sys.stdin)["services"];print(json.dumps({s:d.get(s,{}).get("volumes",[]) for s in sys.argv[1:]},sort_keys=True))' "${SERVICES[@]}"
+compose_volume_snapshot_unchanged() {
+  # Compare compose files in git instead of a second `docker compose config` on the droplet.
+  if ! g diff --quiet "$PREV" "$SHA" -- docker-compose.yml compose/projects/ 2>/dev/null; then
+    if g diff -U0 "$PREV" "$SHA" -- docker-compose.yml compose/projects/ 2>/dev/null \
+      | grep -E '^[+-].*volumes:' >/dev/null; then
+      return 1
+    fi
+  fi
+  return 0
 }
-MOUNTS_BEFORE="$(mounts)"
 
 g fetch --quiet origin main
 g fetch --quiet origin "$SHA" 2>/dev/null || true
@@ -133,6 +139,7 @@ else
   log "checkout at $(g rev-parse --short HEAD) after sync"
 fi
 
+log "comparing compose volume config"
 if [ "$(mounts)" != "$MOUNTS_BEFORE" ]; then
   echo "deploy: service volume config changed; refusing (manual image rebuild needs Andrew's approval)" >&2
   if [[ $DRY_RUN -eq 0 ]]; then
@@ -199,7 +206,7 @@ sync_external_repo() {
   local name=$1 host_path=$2 remote=$3 target_sha=$4
   if [ ! -d "$host_path/.git" ]; then
     log "$name: seeding git checkout at $host_path"
-    $SUDO -u "$OWNER" rm -rf "$host_path"
+    $SUDO rm -rf "$host_path"
     $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
       timeout 300 git clone --quiet --depth 50 "$remote" "$host_path" || return 1
   fi
@@ -209,6 +216,7 @@ sync_external_repo() {
       git -C "$host_path" fetch --quiet --depth 50 origin main
 }
 
+log "planning in-container service updates"
 # Services touched by this zoto-sites revision
 PLAN=()
 PLAN_ERR="$(mktemp)"

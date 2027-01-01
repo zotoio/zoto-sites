@@ -210,9 +210,17 @@ sync_external_repo() {
   local name=$1 host_path=$2 remote=$3 target_sha=$4
   if [ ! -d "$host_path/.git" ]; then
     log "$name: seeding git checkout at $host_path"
-    $SUDO rm -rf "$host_path"
-    $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
-      timeout 300 git clone --quiet --depth 50 "$remote" "$host_path" || return 1
+    if [ -e "$host_path" ] || [ -L "$host_path" ]; then
+      if ! $SUDO rm -rf "$host_path"; then
+        log "warning: cannot remove existing $host_path to seed git; skip $name host checkout sync"
+        return 1
+      fi
+    fi
+    if ! $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
+      timeout 300 git clone --quiet --depth 50 "$remote" "$host_path"; then
+      log "warning: git clone $remote into $host_path failed"
+      return 1
+    fi
   fi
   $SUDO -u "$OWNER" env GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=15' \
     git -C "$host_path" fetch --quiet origin "$target_sha" 2>/dev/null \

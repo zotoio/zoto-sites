@@ -69,11 +69,15 @@ log "${PREV:0:12} -> ${SHA:0:12} ($STAMP) in-container deploy (dry_run=$DRY_RUN)
 
 compose_volume_snapshot_unchanged() {
   # Compare compose files in git instead of a second `docker compose config` on the droplet.
-  if ! g diff --quiet "$PREV" "$SHA" -- docker-compose.yml compose/projects/ 2>/dev/null; then
-    if g diff -U0 "$PREV" "$SHA" -- docker-compose.yml compose/projects/ 2>/dev/null \
-      | grep -E '^[+-].*volumes:' >/dev/null; then
-      return 1
-    fi
+  local diff
+  set +e
+  diff="$(g diff -U0 "$PREV" "$SHA" -- docker-compose.yml compose/projects/ 2>/dev/null)"
+  set -e
+  if [ -z "$diff" ]; then
+    return 0
+  fi
+  if printf '%s' "$diff" | grep -E '^[+-].*volumes:' >/dev/null; then
+    return 1
   fi
   return 0
 }
@@ -139,8 +143,8 @@ else
   log "checkout at $(g rev-parse --short HEAD) after sync"
 fi
 
-log "comparing compose volume config"
-if [ "$(mounts)" != "$MOUNTS_BEFORE" ]; then
+log "checking compose volume config in git diff"
+if ! compose_volume_snapshot_unchanged; then
   echo "deploy: service volume config changed; refusing (manual image rebuild needs Andrew's approval)" >&2
   if [[ $DRY_RUN -eq 0 ]]; then
     g reset --quiet --keep "$PREV"

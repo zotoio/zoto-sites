@@ -499,6 +499,33 @@ ${ERROR_PAGE_BLOCK}
 `;
 }
 
+const NAV_HOSTS = new Set([
+  'botz.ai', 'mcp.botz.ai', 'swarm.botz.ai', 'evo.botz.ai', 'auth.botz.ai', 'analysis.botz.ai'
+]);
+
+function addBotzMobileNav(content) {
+  return content.replace(/^server \{\n[\s\S]*?^\}/gm, (block) => {
+    const names = (block.match(/^\s*server_name\s+([^;]+);/m) || [])[1] || '';
+    if (!names.split(/\s+/).some((name) => NAV_HOSTS.has(name))) return block;
+    // HTTP-only apex redirect has no page content.
+    if (/^\s*return 301 /m.test(block)) return block;
+    const nav = [
+      "    # Shared mobile navigation for botz.ai pages.",
+      "    sub_filter_once on;",
+      "    sub_filter '</head>' '<script defer src=\"/_botz-mobile-nav.js\"><\/script></head>';",
+      "",
+      "    location = /_botz-mobile-nav.js {",
+      "        alias /usr/share/nginx/html/botz-mobile-nav.js;",
+      "        default_type application/javascript;",
+      '        add_header Cache-Control "no-cache";',
+      '        add_header X-Content-Type-Options nosniff always;',
+      "    }",
+      ""
+    ].join('\n') + '\n    ';
+    return block.replace(/^(    server_name[^\n]*\n)/m, '$1\n' + nav.trimEnd() + '\n');
+  });
+}
+
 function generate() {
   const sites = loadSites();
   const output = {};
@@ -513,6 +540,10 @@ function generate() {
       continue;
     }
     output[`botz.ai-sub-${project.name}.conf`] = renderBotzSubdomainProject(project);
+  }
+
+  for (const name of Object.keys(output)) {
+    output[name] = addBotzMobileNav(output[name]);
   }
 
   output['botz.ai-subdomain-catchall.conf'] = renderBotzSubdomainCatchAll();

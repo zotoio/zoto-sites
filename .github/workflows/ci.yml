@@ -72,6 +72,9 @@ jobs:
       - name: botz.ai dice roll physics tests
         run: node --test scripts/botz-dice-physics.test.mjs
 
+      - name: Shared botz mobile navigation tests
+        run: node --test scripts/botz-mobile-nav.test.mjs
+
       - name: nginx generator tests
         run: node --test scripts/generate-nginx.test.mjs
 
